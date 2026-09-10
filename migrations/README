@@ -1,0 +1,4 @@
+Single-database Alembic migration environment for ReviewCourier.
+
+Create product-schema revisions only in the milestone that owns those models.
+

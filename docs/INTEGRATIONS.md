@@ -1,0 +1,182 @@
+# Integrations
+
+## Google Play
+
+Primary source: Google Play Developer API, reviews endpoint.
+
+Official docs:
+
+- https://developers.google.com/android-publisher/api-ref/rest/v3/reviews/list
+- https://developers.google.com/android-publisher/authorization
+- https://developers.google.com/android-publisher/getting_started
+
+### Connection UX
+
+```text
+Connect with Google
+→ OAuth callback
+→ user enters/selects package
+→ test reviews.list access
+→ Connected
+```
+
+Use OAuth 2.0 web-server flow for the SaaS. Request the minimum useful scope and explain why it is needed.
+
+Do not make service-account JSON upload the standard onboarding route.
+
+### Polling
+
+There is no review webhook assumed for MVP; reviews are polled.
+
+Scheduler:
+
+```text
+every minute
+→ find apps where next_poll_at <= now
+→ atomic lease
+→ enqueue one poll task per app
+→ next_poll_at + jitter
+```
+
+Do not poll all customers at midnight.
+
+### Review dedupe
+
+Unique:
+
+```text
+(app_id, provider, external_review_id)
+```
+
+Edited review detection:
+
+1. provider update timestamp when trustworthy;
+2. otherwise normalized content hash.
+
+Only create an update event when meaningful normalized fields changed.
+
+### Retry
+
+Retry with exponential backoff + jitter:
+
+```text
+429
+5xx
+timeouts/transient network errors
+```
+
+Needs-attention instead of endless retry:
+
+```text
+invalid/revoked OAuth
+403 permission failure
+persistent app access error
+```
+
+## Slack
+
+Production direction: OAuth 2.0.
+
+Docs:
+
+- https://api.slack.com/authentication/oauth-v2
+- https://api.slack.com/messaging/webhooks
+
+Preferred simple scope:
+
+- incoming webhook or minimum bot permissions needed for selected behavior.
+
+UX:
+
+```text
+Connect Slack
+→ Slack OAuth
+→ user chooses/authorizes channel
+→ store encrypted connection data
+→ Send test
+```
+
+## Discord
+
+MVP: incoming webhook.
+
+Docs:
+
+- https://docs.discord.com/developers/resources/webhook
+
+UX:
+
+```text
+Server Settings
+→ Integrations
+→ Webhooks
+→ New Webhook
+→ Copy URL
+→ paste into ReviewCourier
+→ Test
+```
+
+Webhook URL is a secret: encrypt it and never display it again in full.
+
+## Telegram
+
+One platform bot.
+
+UX:
+
+1. Dashboard creates single-use connect code.
+2. User opens bot/adds it to group.
+3. User sends `/connect CODE`.
+4. Incoming Telegram update provides `chat_id`.
+5. Bind chat to workspace destination.
+6. Invalidate code.
+7. Send confirmation/test.
+
+For Telegram channels, document required bot admin permission to post.
+
+Do not ask customers for their own Telegram bot tokens.
+
+## Email
+
+1. User enters destination email.
+2. Send verification link/code.
+3. Destination activates only after verification.
+4. Transactional email provider handles delivery.
+
+## Generic Webhook
+
+Request shape:
+
+```json
+{
+  "event": "review.created",
+  "id": "evt_...",
+  "created_at": "2026-09-07T08:00:00Z",
+  "data": {
+    "app": {},
+    "review": {}
+  }
+}
+```
+
+Signing:
+
+```text
+X-ReviewCourier-Timestamp: ...
+X-ReviewCourier-Signature: sha256=<HMAC>
+```
+
+Sign canonical `timestamp + "." + raw_body`.
+
+Custom webhook implementation must satisfy `docs/SECURITY.md` SSRF requirements.
+
+## Destination abstraction
+
+```python
+class DestinationAdapter(Protocol):
+    def send_review(self, destination, review) -> DeliveryResult: ...
+    def send_digest(self, destination, digest) -> DeliveryResult: ...
+    def send_test(self, destination) -> DeliveryResult: ...
+```
+
+Provider failures are mapped to stable application errors rather than leaking raw SDK errors through the codebase.

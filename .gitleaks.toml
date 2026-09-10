@@ -1,0 +1,12 @@
+title = "ReviewCourier secret scanning"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented placeholders and test-only values"
+paths = [
+  '''\.env\.example$''',
+  '''tests/.*''',
+]
+

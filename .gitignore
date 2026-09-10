@@ -1,0 +1,40 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+celerybeat-schedule*
+*.log
+
+# Local application data
+instance/
+*.db
+*.sqlite
+*.sqlite3
+docker-compose.override.yml
+compose.override.yaml
+
+# Credentials, private keys and local certificates
+secrets/
+certs/
+credentials*.json
+service-account*.json
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Local editor settings
+.idea/
+.vscode/
