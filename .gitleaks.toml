@@ -5,8 +5,12 @@ useDefault = true
 
 [allowlist]
 description = "Documented placeholders and test-only values"
+regexTarget = "line"
 paths = [
   '''\.env\.example$''',
   '''tests/.*''',
 ]
-
+regexes = [
+  # Runtime variables forwarded to Google Play; no credential value is present.
+  '''^\s*access_token, package_name, page_token=page_token, max_results=100\s*$''',
+]
