@@ -7,4 +7,5 @@ class ProviderType(StrEnum):
 
 class ConnectionStatus(StrEnum):
     CONNECTED = "connected"
+    RETRYING = "retrying"
     NEEDS_ATTENTION = "needs_attention"
