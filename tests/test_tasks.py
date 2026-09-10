@@ -17,3 +17,7 @@ def test_celery_uses_flask_test_configuration(app: Flask) -> None:
     assert config["task_eager_propagates"] is True
     assert config["task_serializer"] == "json"
     assert config["accept_content"] == ["json"]
+    beat_schedule = cast(Mapping[str, Mapping[str, object]], config["beat_schedule"])
+    assert beat_schedule["poll-due-apps-every-minute"]["task"] == (
+        "app.tasks.polling.schedule_due_apps"
+    )

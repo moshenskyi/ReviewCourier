@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from uuid import UUID
 
 
@@ -19,3 +20,15 @@ class NormalizedReview:
     device: str | None
     provider_created_at: datetime | None
     provider_updated_at: datetime | None
+
+
+class ReviewEventType(StrEnum):
+    CREATED = "review.created"
+    UPDATED = "review.updated"
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewUpsertResult:
+    created: int = 0
+    updated: int = 0
+    unchanged: int = 0

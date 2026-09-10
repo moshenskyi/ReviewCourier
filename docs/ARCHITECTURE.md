@@ -163,6 +163,8 @@ status
 poll_frequency_minutes
 last_polled_at
 next_poll_at
+poll_lease_token nullable
+poll_lease_expires_at nullable
 created_at
 updated_at
 ```
@@ -243,6 +245,8 @@ id
 app_id
 review_id nullable
 event_type
+content_hash
+revision_key
 payload JSONB
 created_at
 ```

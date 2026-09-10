@@ -19,7 +19,7 @@ class ProviderConnection(db.Model):
     __table_args__ = (
         CheckConstraint("provider IN ('google_play')", name="ck_provider_connections_provider"),
         CheckConstraint(
-            "status IN ('connected', 'needs_attention')",
+            "status IN ('connected', 'retrying', 'needs_attention')",
             name="ck_provider_connections_status",
         ),
         db.UniqueConstraint("workspace_id", "provider", name="uq_provider_connections_workspace"),
