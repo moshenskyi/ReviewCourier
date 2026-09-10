@@ -95,6 +95,14 @@ def test_google_oauth_package_verification_and_disconnect_flow(
     assert added.status_code == 302
     page = client.get("/dashboard/apps")
     assert b"com.example.app" in page.data
+    assert b"Google Play \xc2\xb7 Connected" in page.data
+    assert b"Healthy" not in page.data
+
+    dashboard = client.get("/dashboard")
+    assert dashboard.status_code == 200
+    assert b"Connected apps" in dashboard.data
+    assert b"com.example.app" in dashboard.data
+    assert b"No apps connected yet" not in dashboard.data
     with app.app_context():
         assert db.session.scalar(db.select(MobileApp)) is not None
 
