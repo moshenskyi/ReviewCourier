@@ -1,0 +1,76 @@
+import os
+from typing import Any
+
+_PROFILES = {"local", "test", "production"}
+
+
+def load_config(profile: str | None = None) -> dict[str, Any]:
+    """Load one explicit configuration profile from environment variables."""
+    selected_profile = profile or os.getenv("REVIEWCOURIER_ENV", "local")
+    if selected_profile not in _PROFILES:
+        choices = ", ".join(sorted(_PROFILES))
+        raise ValueError(f"Unknown configuration profile {selected_profile!r}; choose {choices}")
+
+    if selected_profile == "test":
+        database_url = os.getenv("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/1")
+        secret_key = os.getenv("SECRET_KEY", "test-only-secret-key")
+    else:
+        database_url = os.getenv(
+            "DATABASE_URL",
+            "postgresql+psycopg://reviewcourier:reviewcourier@localhost:5432/reviewcourier",
+        )
+        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        secret_key = os.getenv("SECRET_KEY")
+        if selected_profile == "local" and not secret_key:
+            secret_key = "local-development-only-change-me"
+
+    if selected_profile == "production":
+        missing = [
+            name
+            for name, value in {
+                "DATABASE_URL": os.getenv("DATABASE_URL"),
+                "REDIS_URL": os.getenv("REDIS_URL"),
+                "SECRET_KEY": secret_key,
+            }.items()
+            if not value
+        ]
+        if missing:
+            raise RuntimeError(
+                "Production configuration is missing required environment variables: "
+                + ", ".join(missing)
+            )
+
+    broker_url = os.getenv("CELERY_BROKER_URL", redis_url)
+    celery_config: dict[str, Any] = {
+        "broker_url": broker_url,
+        "broker_connection_retry_on_startup": True,
+        "task_acks_late": True,
+        "task_reject_on_worker_lost": True,
+        "task_serializer": "json",
+        "accept_content": ["json"],
+        "result_backend": None,
+        "timezone": "UTC",
+        "enable_utc": True,
+        "worker_prefetch_multiplier": 1,
+    }
+    if selected_profile == "test":
+        celery_config.update(task_always_eager=True, task_eager_propagates=True)
+
+    config: dict[str, Any] = {
+        "ENVIRONMENT": selected_profile,
+        "TESTING": selected_profile == "test",
+        "DEBUG": selected_profile == "local",
+        "SECRET_KEY": secret_key,
+        "SQLALCHEMY_DATABASE_URI": database_url,
+        "SQLALCHEMY_TRACK_MODIFICATIONS": False,
+        "REDIS_URL": redis_url,
+        "CELERY": celery_config,
+        "SESSION_COOKIE_HTTPONLY": True,
+        "SESSION_COOKIE_SAMESITE": "Lax",
+        "SESSION_COOKIE_SECURE": selected_profile == "production",
+        "MAX_CONTENT_LENGTH": 1 * 1024 * 1024,
+    }
+    if not database_url.startswith("sqlite"):
+        config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
+    return config
