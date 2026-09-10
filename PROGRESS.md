@@ -119,6 +119,10 @@ for user review.
 - [x] Disabled optional Gitleaks PR comments so the read-only scanner reports through the job
   summary and SARIF artifact without producing a write-permission warning.
 - [x] Configured scheduled Dependabot version-update PRs for every ecosystem to target `develop`.
+- [x] Prevented incompatible `redis-py>=6.5` Dependabot updates while Celery 5.6 constrains its
+  Redis transport below 6.5.
+- [x] Restored the documented Python 3.13 runtime after an unsupported 3.14 image update and
+  constrained package metadata and Docker Dependabot updates to the 3.13 line.
 
 ### In progress
 
@@ -282,3 +286,8 @@ Local verification limitations:
   permissions; leak details remain available through the job summary and SARIF artifact.
 - Configured pip, Docker, npm and GitHub Actions Dependabot version updates to open against
   `develop`; GitHub-managed security updates continue to target the repository default branch.
+- Added a version-scoped Dependabot ignore for `redis-py>=6.5` after its 8.1 PR conflicted with
+  Celery 5.6's Redis transport constraint and the pinned runtime lock.
+- Reverted both application Docker stages from Python 3.14 to 3.13, constrained
+  `requires-python` to `<3.14`, and suppressed Python 3.14+ Docker updates until the Celery stack
+  officially supports that runtime.
