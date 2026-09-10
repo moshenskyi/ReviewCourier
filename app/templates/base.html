@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" class="h-full bg-slate-950">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark light">
+    <title>{% block title %}ReviewCourier{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  </head>
+  <body class="min-h-full bg-slate-950 text-slate-100 antialiased">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="fixed inset-x-0 top-4 z-50 mx-auto flex max-w-xl flex-col gap-2 px-4" aria-live="polite">
+          {% for category, message in messages %}
+            <div class="rounded-xl border px-4 py-3 text-sm shadow-xl {{ 'border-rose-400/40 bg-rose-950 text-rose-100' if category == 'error' else 'border-emerald-400/40 bg-emerald-950 text-emerald-100' }}">
+              {{ message }}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% block body %}{% endblock %}
+  </body>
+</html>

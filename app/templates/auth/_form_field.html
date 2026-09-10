@@ -1,0 +1,11 @@
+{% macro field(input) %}
+  <div>
+    {{ input.label(class="mb-2 block text-sm font-medium text-slate-200") }}
+    {{ input(class="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-violet-400 focus:ring-2 focus:ring-violet-400/20", **kwargs) }}
+    {% if input.errors %}
+      <ul class="mt-2 space-y-1 text-sm text-rose-300">
+        {% for error in input.errors %}<li>{{ error }}</li>{% endfor %}
+      </ul>
+    {% endif %}
+  </div>
+{% endmacro %}

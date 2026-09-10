@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Request expired — ReviewCourier{% endblock %}
+{% block body %}
+  <main class="mx-auto flex min-h-screen max-w-lg items-center px-6 text-center">
+    <section><p class="text-sm text-rose-300">Request rejected</p><h1 class="mt-3 text-3xl font-semibold">This form expired or was invalid.</h1><p class="mt-4 text-slate-400">Refresh the page and try again.</p><a href="{{ url_for('main.index') }}" class="mt-6 inline-block text-violet-300">Return home</a></section>
+  </main>
+{% endblock %}

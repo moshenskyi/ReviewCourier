@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "auth/_form_field.html" import field %}
+{% block title %}Verify email — ReviewCourier{% endblock %}
+{% block body %}
+  <main class="mx-auto flex min-h-screen max-w-lg items-center px-6 py-12">
+    <section class="w-full rounded-2xl border border-slate-800 bg-slate-900 p-7 shadow-xl">
+      <p class="text-sm font-medium text-violet-300">Email verification</p>
+      <h1 class="mt-3 text-3xl font-semibold">Check your inbox</h1>
+      <p class="mt-3 leading-7 text-slate-400">Enter the eight-digit code issued for <strong class="text-slate-200">{{ email }}</strong>. Codes expire after 30 minutes.</p>
+      {% if development_code %}
+        <div class="mt-5 rounded-xl border border-amber-400/30 bg-amber-950/50 p-4 text-sm text-amber-100">
+          Local development code: <code class="ml-2 font-mono text-lg tracking-widest">{{ development_code }}</code>
+        </div>
+      {% endif %}
+      <form method="post" class="mt-7 space-y-5" novalidate>
+        {{ form.hidden_tag() }}
+        {{ field(form.code, inputmode="numeric", autocomplete="one-time-code", pattern="[0-9]{8}", placeholder="00000000") }}
+        {{ form.submit(class="w-full rounded-xl bg-violet-500 px-4 py-3 font-semibold text-white hover:bg-violet-400") }}
+      </form>
+      <form method="post" action="{{ url_for('auth.resend_verification') }}" class="mt-4 text-center">
+        {{ form.csrf_token }}
+        <button class="text-sm text-violet-300 hover:text-violet-200" type="submit">Issue a new code</button>
+      </form>
+    </section>
+  </main>
+{% endblock %}

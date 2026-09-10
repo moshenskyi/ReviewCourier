@@ -2,10 +2,17 @@ from collections.abc import Mapping
 from typing import Any
 
 from flask import Flask, Response
+from flask_wtf.csrf import CSRFError
+from werkzeug.middleware.proxy_fix import ProxyFix
 
+from app.admin.routes import admin
+from app.auth.login import init_login_manager
+from app.auth.routes import auth
 from app.config import load_config
-from app.extensions import db, redis_store
+from app.dashboard.routes import dashboard
+from app.extensions import csrf, db, limiter, login_manager, redis_store
 from app.health.routes import health
+from app.main.routes import main
 
 
 def create_app(
@@ -19,9 +26,19 @@ def create_app(
     if config_overrides:
         app.config.from_mapping(config_overrides)
 
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     db.init_app(app)
     redis_store.init_app(app)
+    csrf.init_app(app)  # pyright: ignore[reportUnknownMemberType]
+    login_manager.init_app(app)  # pyright: ignore[reportUnknownMemberType]
+    limiter.init_app(app)
+    init_login_manager()
+    app.register_blueprint(main)
+    app.register_blueprint(auth)
+    app.register_blueprint(dashboard)
+    app.register_blueprint(admin)
     app.register_blueprint(health)
+    _register_error_handlers(app)
     _register_security_headers(app)
 
     return app
@@ -44,3 +61,17 @@ def _register_security_headers(app: Flask) -> None:
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
             )
         return response
+
+
+def _register_error_handlers(app: Flask) -> None:
+    @app.errorhandler(CSRFError)
+    def handle_csrf_error(_error: CSRFError) -> tuple[str, int]:
+        from flask import render_template
+
+        return render_template("errors/csrf.html"), 400
+
+    @app.errorhandler(429)
+    def handle_rate_limit(_error: Exception) -> tuple[str, int]:
+        from flask import render_template
+
+        return render_template("errors/rate_limit.html"), 429

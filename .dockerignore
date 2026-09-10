@@ -24,3 +24,4 @@ credentials*.json
 secrets
 service-account*.json
 tests
+node_modules

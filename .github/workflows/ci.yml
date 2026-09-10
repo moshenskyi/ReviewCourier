@@ -17,6 +17,14 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Build Tailwind CSS
+        run: |
+          npm ci
+          npm run build:css
       - name: Install project and quality tools
         run: |
           python -m pip install --disable-pip-version-check --requirement requirements-dev.lock

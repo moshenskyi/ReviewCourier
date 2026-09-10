@@ -8,8 +8,9 @@ Last updated: **2026-09-10**
 ## Current status
 
 **Phase:** Implementation  
-**Current milestone:** Milestone 0 — Bootstrap complete  
-**Code status:** Production-oriented foundation implemented and verified.
+**Current milestone:** Milestone 1 — Auth + dashboard shell complete
+
+**Code status:** Account/workspace foundation and browser flows implemented and verified.
 
 ### Completed
 
@@ -38,18 +39,29 @@ Last updated: **2026-09-10**
 - [x] Multi-stage, non-root production Docker image.
 - [x] Docker Compose services for web, worker, beat, PostgreSQL 17, Redis 7 and Caddy.
 - [x] Private backend network keeps PostgreSQL and Redis off host/public ports.
-- [x] Alembic connectivity verified against PostgreSQL; no product schema was created.
+- [x] Alembic connectivity and reversible migration lifecycle verified against PostgreSQL.
 - [x] Celery task dispatch and worker execution verified through Redis.
 - [x] Full Compose startup and health routing through Caddy verified.
 - [x] Local-development and public-repository safety instructions documented.
+- [x] User, workspace and workspace-membership models with UUID keys and explicit owner/member roles.
+- [x] Reversible PostgreSQL migration for users, workspaces, memberships and email-verification challenges.
+- [x] Transactional signup creates exactly one user, initial workspace and owner membership.
+- [x] Case-insensitive normalized email identity and Argon2id password hashing with generic login failures.
+- [x] Login, logout, email verification and verification-code resend browser flows.
+- [x] Hashed, expiring, attempt-limited verification codes; local-only display and asynchronous production email delivery through Celery.
+- [x] CSRF protection, Redis-backed auth rate limits, secure production cookies and session rotation on authentication transitions.
+- [x] Verified-only dashboard shell with Apps, Destinations, Deliveries, Billing and Settings navigation placeholders.
+- [x] Tenant-scoped workspace lookup with an explicit cross-workspace isolation test.
+- [x] Verified-email internal admin skeleton backed by a configuration allowlist and aggregate account counts.
+- [x] Tailwind CSS build pinned through npm, compiled during the Docker multi-stage build and checked in CI.
+- [x] Milestone 1 auth, authorization, security and admin coverage (17 tests total).
 
 ### In progress
 
-- [ ] None. Milestone 1 has not started.
+- [ ] None. Milestone 2 has not started.
 
 ### Not started
 
-- [ ] Auth + workspace model.
 - [ ] Google OAuth + Google Play review adapter.
 - [ ] Poll scheduler/deduplication.
 - [ ] First messenger destination.
@@ -60,11 +72,11 @@ Last updated: **2026-09-10**
 
 ## Next actions
 
-1. Begin Milestone 1 by defining `users`, `workspaces` and `workspace_members` models.
-2. Create the first reversible Alembic migration for those Milestone 1 tables.
-3. Implement signup/login/email-verification services and browser security controls.
-4. Add the dashboard navigation and internal-admin skeleton without integration features.
-5. Add tenant-isolation and authentication tests before starting Google Play work.
+1. Begin Milestone 2 with the Google OAuth and Google Play credential-boundary design.
+2. Verify current Google Play Developer API authorization and review API behavior against official documentation.
+3. Add encrypted-at-rest integration credentials and tenant-scoped app-connection models.
+4. Implement the Google Play adapter behind the documented integration interface.
+5. Add connection verification, error-state and tenant-isolation tests before polling work.
 
 ## Known assumptions / unresolved decisions
 
@@ -80,25 +92,33 @@ Last updated: **2026-09-10**
 - Redis server remains on the documented 7.x line. `redis-py` is pinned to 6.4 because the
   Celery 5.6/Kombu Redis transport currently constrains the client to `<6.5`.
 - Docker Compose defaults are local-development values. Production uses the same image but
-  must set `REVIEWCOURIER_ENV=production` and inject unique `DATABASE_URL`, `REDIS_URL` and
-  `SECRET_KEY` values at runtime.
+  must set `REVIEWCOURIER_ENV=production` and inject unique database/application secrets plus
+  the required email-provider configuration at runtime.
 - The test profile uses in-memory SQLite for fast factory/unit tests. PostgreSQL behavior and
   Alembic connectivity are additionally exercised through the real Compose service.
+- Email verification uses an eight-digit, 30-minute code with a ten-attempt ceiling. Only an
+  HMAC-SHA-256 digest is stored; local/test profiles may show the code, while production queues
+  delivery through Resend and never places the code in a browser session.
+- The Milestone 1 internal admin is intentionally a skeleton. Access is limited to verified
+  addresses in `INTERNAL_ADMIN_EMAILS`; a persistent staff-role model can be added when admin
+  workflows require one rather than introducing unused authorization machinery now.
+- Tailwind is a build-time dependency only. The production image contains compiled static CSS
+  and no Node.js runtime.
 
 ## Blockers
 
-None for Milestone 0.
+None for Milestone 1.
 
 Local verification limitations:
 
-- The host only has Python 3.9, so all Python 3.13 checks ran in the built Linux container.
-- This supplied workspace has no Git repository metadata, so Git status/diff and history-based
-  local secret scanning could not run. Gitleaks passed in `--no-git` filesystem mode; CI is
-  configured to scan full history when the files are placed in a GitHub repository.
+- The host only has Python 3.9, so all Python 3.13 checks ran in a disposable Linux container.
 - The GitHub Actions workflow was validated structurally but cannot be executed locally as a
   hosted GitHub run.
 - Local Caddy startup was verified over HTTP. Real-domain certificate issuance/TLS was not
   applicable without a production hostname.
+- Production email delivery was not sent because no live Resend credentials/domain were placed
+  in the local environment; its adapter and Celery registration are covered structurally, while
+  a real provider smoke test remains a deployment task.
 
 ## Session log
 
@@ -117,3 +137,9 @@ Local verification limitations:
 - Verified Alembic against PostgreSQL and executed a Celery diagnostic task through Redis.
 - Recorded the Milestone 0/Milestone 1 migration-boundary decision and local verification limits.
 - Added public-repository ignore rules and a local-development/publishing safety guide.
+- Implemented Milestone 1 users, workspaces, authentication, email verification, dashboard shell
+  and internal admin skeleton without starting Google Play or delivery integrations.
+- Verified Ruff, strict Pyright, 17 pytest tests, pip-audit, npm audit and full-history Gitleaks.
+- Verified the first migration against PostgreSQL through upgrade, downgrade and re-upgrade.
+- Built the production image and started web, worker, beat, PostgreSQL, Redis and Caddy in an
+  isolated Compose project; both health endpoints and the signup page returned successfully.

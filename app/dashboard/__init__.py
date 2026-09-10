@@ -1,0 +1,1 @@
+"""Authenticated customer dashboard shell."""

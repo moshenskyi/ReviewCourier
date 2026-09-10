@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "dashboard/_shell.html" import shell %}
+{% block title %}{{ title }} — ReviewCourier{% endblock %}
+{% block body %}
+  {% call shell(workspace, logout_form) %}
+    <p class="text-sm text-violet-300">{{ title }}</p>
+    <h1 class="mt-2 text-3xl font-semibold tracking-tight">{{ title }}</h1>
+    <section class="mt-8 rounded-2xl border border-dashed border-slate-700 p-8">
+      <p class="text-slate-400">{{ description }}</p>
+    </section>
+  {% endcall %}
+{% endblock %}
