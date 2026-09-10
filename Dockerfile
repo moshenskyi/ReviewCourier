@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM node:24-alpine AS assets
+FROM node:26-alpine AS assets
 
 WORKDIR /build
 COPY package.json package-lock.json ./
