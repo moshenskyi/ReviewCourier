@@ -49,12 +49,17 @@ Scheduler:
 ```text
 every minute
 → find apps where next_poll_at <= now
-→ atomic lease
+→ claim rows with `FOR UPDATE SKIP LOCKED`
+→ persist a random lease token and 15-minute expiry
 → enqueue one poll task per app
-→ next_poll_at + jitter
+→ on success, clear the lease and set next_poll_at to frequency + jitter
 ```
 
 Do not poll all customers at midnight.
+
+A broker dispatch failure releases its claim immediately. A worker accepts only its matching,
+unexpired lease token; stale/redelivered tasks do no provider work. Abandoned claims become due
+again after expiry. Provider calls happen without holding a database transaction open.
 
 ### Review dedupe
 
@@ -70,6 +75,11 @@ Edited review detection:
 2. otherwise normalized content hash.
 
 Only create an update event when meaningful normalized fields changed.
+
+Implemented meaningful fields are rating, title/body, author, locale/country, app version and
+device. Provider timestamps and raw-payload-only changes update observation metadata but do not
+create an edit event. Each created/edited revision gets a durable notification event for later
+delivery milestones.
 
 ### Retry
 
@@ -88,6 +98,11 @@ invalid/revoked OAuth
 403 permission failure
 persistent app access error
 ```
+
+Polling retries transient failures up to four times with exponential backoff and jitter. During
+retry the durable lease is extended and health is `retrying`; exhaustion releases the lease and
+schedules the next normal poll. Invalid authorization/permission and permanent response failures
+clear the lease and move health to `needs_attention` with a sanitized stored message.
 
 ## Slack
 
