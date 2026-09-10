@@ -1,4 +1,13 @@
 # syntax=docker/dockerfile:1.7
+FROM node:24-alpine AS assets
+
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY app/templates ./app/templates
+COPY app/static/css/input.css ./app/static/css/input.css
+RUN npm run build:css
+
 FROM python:3.13-slim AS builder
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -28,6 +37,7 @@ RUN python -m pip install --no-cache-dir /wheels/* \
 WORKDIR /app
 COPY --chown=reviewcourier:reviewcourier alembic.ini wsgi.py ./
 COPY --chown=reviewcourier:reviewcourier app ./app
+COPY --from=assets --chown=reviewcourier:reviewcourier /build/app/static/css/app.css ./app/static/css/app.css
 COPY --chown=reviewcourier:reviewcourier migrations ./migrations
 
 USER reviewcourier

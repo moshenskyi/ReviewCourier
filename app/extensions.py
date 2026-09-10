@@ -1,9 +1,13 @@
 from typing import Protocol, cast
 
 from flask import Flask, current_app
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+from flask_login import LoginManager
 from flask_sqlalchemy import SQLAlchemy
+from flask_wtf import CSRFProtect
 from redis import Redis
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Session
 
 
 class Base(DeclarativeBase):
@@ -38,3 +42,11 @@ class RedisStore:
 
 db = SQLAlchemy(model_class=Base)
 redis_store = RedisStore()
+csrf = CSRFProtect()
+login_manager = LoginManager()
+limiter = Limiter(key_func=get_remote_address)
+
+
+def get_db_session() -> Session:
+    """Return the concrete SQLAlchemy session behind Flask-SQLAlchemy's proxy."""
+    return cast(Session, db.session())  # pyright: ignore[reportUnknownMemberType]

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "dashboard/_shell.html" import shell %}
+{% block title %}Settings — ReviewCourier{% endblock %}
+{% block body %}
+  {% call shell(workspace, logout_form) %}
+    <p class="text-sm text-violet-300">Settings</p>
+    <h1 class="mt-2 text-3xl font-semibold tracking-tight">Workspace settings</h1>
+    <dl class="mt-8 max-w-2xl divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-slate-900 px-6">
+      <div class="grid gap-2 py-5 sm:grid-cols-3"><dt class="text-sm text-slate-400">Name</dt><dd class="sm:col-span-2">{{ workspace.name }}</dd></div>
+      <div class="grid gap-2 py-5 sm:grid-cols-3"><dt class="text-sm text-slate-400">Workspace ID</dt><dd class="break-all font-mono text-sm text-slate-300 sm:col-span-2">{{ workspace.id }}</dd></div>
+    </dl>
+  {% endcall %}
+{% endblock %}

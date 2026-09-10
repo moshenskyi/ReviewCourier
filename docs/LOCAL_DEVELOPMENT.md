@@ -21,8 +21,16 @@ docker compose ps
 
 The local endpoints are:
 
+- `http://localhost:8080/auth/signup` — creates a user and its initial workspace.
+- `http://localhost:8080/auth/login` — signs in an existing user.
 - `http://localhost:8080/health/live` — confirms the web process is alive.
 - `http://localhost:8080/health/ready` — confirms PostgreSQL and Redis are reachable.
+
+Local and test profiles display the eight-digit verification code once on the verification
+page. Production never exposes the code in the browser: set `RESEND_API_KEY`, `MAIL_FROM` and
+`PUBLIC_BASE_URL` and the Celery worker sends it asynchronously. To enable the internal admin
+skeleton locally, set `INTERNAL_ADMIN_EMAILS` to a comma-separated allowlist before starting
+the stack, then visit `http://localhost:8080/internal` with a verified account.
 
 Follow application logs with:
 

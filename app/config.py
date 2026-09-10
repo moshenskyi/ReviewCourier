@@ -32,6 +32,9 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
                 "DATABASE_URL": os.getenv("DATABASE_URL"),
                 "REDIS_URL": os.getenv("REDIS_URL"),
                 "SECRET_KEY": secret_key,
+                "RESEND_API_KEY": os.getenv("RESEND_API_KEY"),
+                "MAIL_FROM": os.getenv("MAIL_FROM"),
+                "PUBLIC_BASE_URL": os.getenv("PUBLIC_BASE_URL"),
             }.items()
             if not value
         ]
@@ -70,6 +73,24 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         "SESSION_COOKIE_SAMESITE": "Lax",
         "SESSION_COOKIE_SECURE": selected_profile == "production",
         "MAX_CONTENT_LENGTH": 1 * 1024 * 1024,
+        "WTF_CSRF_TIME_LIMIT": 3600,
+        "RATELIMIT_ENABLED": selected_profile != "test",
+        "RATELIMIT_STORAGE_URI": "memory://" if selected_profile == "test" else redis_url,
+        "RATELIMIT_STRATEGY": "fixed-window",
+        "MAIL_DELIVERY_MODE": "resend" if selected_profile == "production" else "development",
+        "RESEND_API_KEY": os.getenv("RESEND_API_KEY"),
+        "MAIL_FROM": os.getenv("MAIL_FROM", "ReviewCourier <onboarding@example.invalid>"),
+        "PUBLIC_BASE_URL": os.getenv("PUBLIC_BASE_URL", "http://localhost:8080"),
+        "EXPOSE_VERIFICATION_CODE": selected_profile != "production",
+        "INTERNAL_ADMIN_EMAILS": tuple(
+            email.strip().casefold()
+            for email in os.getenv("INTERNAL_ADMIN_EMAILS", "").split(",")
+            if email.strip()
+        ),
+        "SESSION_COOKIE_NAME": "reviewcourier_session",
+        "REMEMBER_COOKIE_HTTPONLY": True,
+        "REMEMBER_COOKIE_SAMESITE": "Lax",
+        "REMEMBER_COOKIE_SECURE": selected_profile == "production",
     }
     if not database_url.startswith("sqlite"):
         config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}

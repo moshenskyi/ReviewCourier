@@ -3,12 +3,10 @@
 # Development and CI tools, including their transitive dependencies.
 boolean.py==5.0
 CacheControl[filecache]==0.14.4
-certifi==2026.7.22
 charset-normalizer==3.5.1
 cyclonedx-python-lib==9.1.0
 defusedxml==0.7.1
 filelock==3.32.6
-idna==3.19
 iniconfig==2.3.0
 license-expression==30.4.4
 markdown-it-py==4.2.0
@@ -32,4 +30,3 @@ ruff==0.16.6
 sortedcontainers==2.4.0
 toml==0.10.2
 urllib3==2.7.0
-

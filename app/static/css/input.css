@@ -1,0 +1,11 @@
+@import "tailwindcss";
+@source "../../templates";
+
+@theme {
+  --font-sans: Inter, ui-sans-serif, system-ui, sans-serif;
+}
+
+button,
+a {
+  transition-duration: 150ms;
+}

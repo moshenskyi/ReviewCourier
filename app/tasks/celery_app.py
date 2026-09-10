@@ -12,7 +12,10 @@ from app import create_app
 def create_celery_app(app: Flask | None = None) -> Celery:
     """Create a Celery application sharing Flask configuration and context."""
     flask_app = app or create_app()
-    celery = Celery(flask_app.import_name, include=["app.tasks.system"])
+    celery = Celery(
+        flask_app.import_name,
+        include=["app.tasks.system", "app.tasks.email"],
+    )
     celery.config_from_object(flask_app.config["CELERY"])
     celery.set_default()
 

@@ -1,8 +1,8 @@
 # ReviewCourier
 
 ReviewCourier is a modular Flask application that will deliver mobile app reviews to the
-tools where product teams already work. Milestone 0 provides the production-oriented runtime
-foundation; product features intentionally begin in later milestones.
+tools where product teams already work. Milestones 0 and 1 provide the production-oriented
+runtime, account/workspace model, authentication flow and initial dashboard shell.
 
 ## Requirements
 
@@ -32,7 +32,11 @@ Run migrations as a distinct deployment step:
 docker compose run --rm web alembic upgrade head
 ```
 
-Milestone 0 initializes Alembic but intentionally contains no product-table revision.
+This applies the user, workspace, membership and email-verification schema.
+
+Open `http://localhost:8080/auth/signup` to create a local account. In local mode, the
+verification code is shown once on the verification page; production sends it through the
+configured email provider.
 
 ## Quality checks
 
