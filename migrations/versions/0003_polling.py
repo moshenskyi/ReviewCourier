@@ -39,7 +39,9 @@ def upgrade() -> None:
     op.add_column(
         "apps", sa.Column("poll_lease_expires_at", sa.DateTime(timezone=True), nullable=True)
     )
-    op.execute(sa.text("UPDATE apps SET next_poll_at = CURRENT_TIMESTAMP WHERE next_poll_at IS NULL"))
+    op.execute(
+        sa.text("UPDATE apps SET next_poll_at = CURRENT_TIMESTAMP WHERE next_poll_at IS NULL")
+    )
     op.create_index(
         "ix_apps_poll_due",
         "apps",
@@ -123,7 +125,9 @@ def downgrade() -> None:
     op.create_check_constraint(
         "ck_apps_status", "apps", "status IN ('connected', 'needs_attention')"
     )
-    op.execute(sa.text("UPDATE provider_connections SET status = 'connected' WHERE status = 'retrying'"))
+    op.execute(
+        sa.text("UPDATE provider_connections SET status = 'connected' WHERE status = 'retrying'")
+    )
     op.drop_constraint("ck_provider_connections_status", "provider_connections", type_="check")
     op.create_check_constraint(
         "ck_provider_connections_status",
