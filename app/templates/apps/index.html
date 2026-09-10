@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "dashboard/_shell.html" import shell %}
+{% from "auth/_form_field.html" import field %}
+{% block title %}Apps — ReviewCourier{% endblock %}
+{% block body %}
+  {% call shell(workspace, logout_form) %}
+    <p class="text-sm text-violet-300">Apps</p>
+    <h1 class="mt-2 text-3xl font-semibold tracking-tight">Connect Google Play</h1>
+    <p class="mt-2 max-w-2xl text-slate-400">Read reviews from apps you manage in Google Play Console. We request Google identity and Android Publisher access so background workers can read reviews while you are offline.</p>
+
+    {% if connection %}
+      <section class="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p class="text-sm text-slate-400">Google account</p>
+            <p class="mt-1 font-medium">{{ connection.account_email }}</p>
+            <p class="mt-2 text-sm {{ 'text-emerald-300' if connection.status == 'connected' else 'text-amber-300' }}">{{ 'Connected' if connection.status == 'connected' else 'Needs attention' }}</p>
+          </div>
+          <form method="post" action="{{ url_for('apps.disconnect') }}">
+            {{ disconnect_form.hidden_tag() }}
+            <button class="rounded-xl border border-slate-700 px-4 py-2 text-sm hover:border-red-400 hover:text-red-300" type="submit">Disconnect</button>
+          </form>
+        </div>
+        {% if connection.last_error_message %}<p class="mt-4 rounded-xl bg-amber-950/50 p-3 text-sm text-amber-200">{{ connection.last_error_message }}</p>{% endif %}
+      </section>
+
+      <section class="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+        <h2 class="text-lg font-semibold">Add an app</h2>
+        <p class="mt-1 text-sm text-slate-400">Enter the exact package name from Play Console.</p>
+        <form method="post" action="{{ url_for('apps.add_google_play_app') }}" class="mt-5 max-w-xl space-y-4">
+          {{ add_form.hidden_tag() }}
+          {{ field(add_form.package_name, placeholder="com.example.app") }}
+          <button type="submit" class="rounded-xl bg-violet-500 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-400">Verify app</button>
+        </form>
+      </section>
+    {% else %}
+      <section class="mt-8 rounded-2xl border border-dashed border-slate-700 p-8">
+        <h2 class="text-lg font-semibold">No Google account connected</h2>
+        <p class="mt-2 text-slate-400">You will be sent to Google to approve access, then returned here.</p>
+        <form method="post" action="{{ url_for('apps.connect') }}" class="mt-5">
+          {{ disconnect_form.hidden_tag() }}
+          <button type="submit" class="rounded-xl bg-violet-500 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-400" {% if not oauth_configured %}disabled{% endif %}>Connect with Google</button>
+        </form>
+        {% if not oauth_configured %}<p class="mt-3 text-sm text-amber-300">Google OAuth is not configured in this environment.</p>{% endif %}
+      </section>
+    {% endif %}
+
+    <section class="mt-8">
+      <h2 class="text-lg font-semibold">Connected apps</h2>
+      {% if connected_apps %}
+        <div class="mt-4 grid gap-4 lg:grid-cols-2">
+          {% for mobile_app in connected_apps %}
+            <article class="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+              <h3 class="font-semibold">{{ mobile_app.display_name }}</h3>
+              <p class="mt-1 font-mono text-sm text-slate-400">{{ mobile_app.package_name }}</p>
+              <p class="mt-4 text-sm text-emerald-300">Google Play · Connected</p>
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="mt-3 text-slate-400">No apps verified yet.</p>
+      {% endif %}
+    </section>
+  {% endcall %}
+{% endblock %}

@@ -1,6 +1,7 @@
 import pytest
 
 from app import create_app
+from app.security.credentials import CredentialEncryptionError
 
 
 def test_factory_uses_test_profile() -> None:
@@ -14,6 +15,11 @@ def test_factory_uses_test_profile() -> None:
 def test_unknown_profile_is_rejected() -> None:
     with pytest.raises(ValueError, match="Unknown configuration profile"):
         create_app("preview")
+
+
+def test_factory_rejects_invalid_credential_encryption_key() -> None:
+    with pytest.raises(CredentialEncryptionError):
+        create_app("test", {"CREDENTIAL_ENCRYPTION_KEYS": "1:dG9vLXNob3J0"})
 
 
 def test_production_requires_explicit_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -32,6 +38,9 @@ def test_production_enables_secure_browser_controls(monkeypatch: pytest.MonkeyPa
         "RESEND_API_KEY": "a-resend-key",
         "MAIL_FROM": "ReviewCourier <hello@example.com>",
         "PUBLIC_BASE_URL": "https://reviews.example.com",
+        "GOOGLE_PLAY_CLIENT_ID": "google-client-id",
+        "GOOGLE_PLAY_CLIENT_SECRET": "google-client-secret",
+        "CREDENTIAL_ENCRYPTION_KEYS": ("1:cmV2aWV3Y291cmllci1sb2NhbC1rZXktMzJieXRlcyE="),
     }
     for name, value in values.items():
         monkeypatch.setenv(name, value)

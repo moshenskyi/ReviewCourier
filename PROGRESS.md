@@ -8,9 +8,11 @@ Last updated: **2026-09-10**
 ## Current status
 
 **Phase:** Implementation  
-**Current milestone:** Milestone 1 — Auth + dashboard shell complete
+**Current milestone:** Milestone 2 — Google Play complete
 
-**Code status:** Account/workspace foundation and browser flows implemented and verified.
+**Code status:** Google Play OAuth, encrypted credentials, package verification, review adapter
+and normalized mapper are implemented and verified. The Milestone 2 changes remain uncommitted
+in the working tree for user review.
 
 ### Completed
 
@@ -55,14 +57,47 @@ Last updated: **2026-09-10**
 - [x] Verified-email internal admin skeleton backed by a configuration allowlist and aggregate account counts.
 - [x] Tailwind CSS build pinned through npm, compiled during the Docker multi-stage build and checked in CI.
 - [x] Milestone 1 auth, authorization, security and admin coverage (17 tests total).
+- [x] Google OAuth web-server flow with offline access, consent, PKCE S256 and Redis-backed
+  ten-minute state storage.
+- [x] Exact Google OAuth callback construction from `PUBLIC_BASE_URL` and verified Google
+  identity/scope validation.
+- [x] Versioned AES-GCM credential encryption with workspace/connection/provider-bound
+  associated data and production key configuration validation.
+- [x] Tenant-scoped Google Play provider-connection and mobile-app models plus a reversible
+  `0002_google_play` Alembic migration.
+- [x] Connect, reconnect and disconnect services, including safe refresh-token preservation,
+  best-effort token revocation and credential deletion on disconnect.
+- [x] Verified-only dashboard routes and UI for connecting Google, adding/verifying a package,
+  listing connected apps and disconnecting the provider.
+- [x] Google Play `reviews.list` adapter with explicit timeouts, bearer authentication, token
+  pagination, response validation and stable sanitized provider errors.
+- [x] Provider-independent `NormalizedReview` mapping for Google review payloads.
+- [x] Unit/integration tests added for encryption context binding, provider validation, token
+  refresh, account switching, adapter errors/pagination, normalization, browser flow and tenant
+  isolation (30 tests collected in the current tree).
+- [x] Google Play local setup and implemented integration/security decisions documented.
+- [x] Recovered Milestone 2 code passes Ruff formatting/lint, strict Pyright and all 30 pytest
+  tests on Python 3.13.
+- [x] Recovered Milestone 2 dependency and secret checks pass: npm audit reports zero
+  vulnerabilities, pip-audit reports no known vulnerabilities and full-history Gitleaks reports
+  no leaks.
+- [x] Production dependency closure verified: Authlib's Flask integration dependency on
+  `requests` and its transitive packages are explicitly pinned, and the import works in the
+  Python 3.13 runtime image.
+- [x] Milestone 2 production image builds, and migration `0002_google_play` passes upgrade,
+  downgrade to `0001_users_workspaces` and re-upgrade against PostgreSQL 17.
+- [x] Full Milestone 2 Compose startup verified for web, worker, beat, PostgreSQL, Redis and
+  Caddy; live/readiness health routes and the signup page return successfully through Caddy.
+- [x] Fixed manual Google OAuth's Compose 502: web and worker have explicit outbound networking
+  while PostgreSQL/Redis remain private, and transient Google discovery failures return a
+  sanitized dashboard error. Live outbound HTTPS to Google's discovery endpoint was verified.
 
 ### In progress
 
-- [ ] None. Milestone 2 has not started.
+- [ ] None. Milestone 3 has not started.
 
 ### Not started
 
-- [ ] Google OAuth + Google Play review adapter.
 - [ ] Poll scheduler/deduplication.
 - [ ] First messenger destination.
 - [ ] Review-card renderer.
@@ -72,11 +107,11 @@ Last updated: **2026-09-10**
 
 ## Next actions
 
-1. Begin Milestone 2 with the Google OAuth and Google Play credential-boundary design.
-2. Verify current Google Play Developer API authorization and review API behavior against official documentation.
-3. Add encrypted-at-rest integration credentials and tenant-scoped app-connection models.
-4. Implement the Google Play adapter behind the documented integration interface.
-5. Add connection verification, error-state and tenant-isolation tests before polling work.
+1. Begin Milestone 3 by designing the due-app scheduler and durable lease/concurrency boundary.
+2. Add persisted reviews with `(app_id, provider, external_id)` uniqueness and meaningful-edit
+   detection.
+3. Add idempotent polling tasks, retry/backoff behavior and connection-health transitions.
+4. Keep all provider calls out of web requests except explicit package verification.
 
 ## Known assumptions / unresolved decisions
 
@@ -104,14 +139,31 @@ Last updated: **2026-09-10**
   workflows require one rather than introducing unused authorization machinery now.
 - Tailwind is a build-time dependency only. The production image contains compiled static CSS
   and no Node.js runtime.
+- Google Play uses one provider connection per workspace. Apps reference that connection and
+  remain tenant-scoped with a unique `(workspace_id, provider, package_name)` constraint.
+- Google credentials use a versioned AES-256-GCM envelope. The authenticated context includes
+  provider-connection ID, workspace ID and provider so ciphertext cannot be moved between
+  tenants or records.
+- Package verification calls `reviews.list` with `maxResults=1`; an empty list proves access and
+  is not treated as an error. App display name temporarily defaults to the package name because
+  the reviews endpoint does not provide store metadata.
+- Google review country is left unset because `reviews.list` does not provide it. A documented
+  tab separator is mapped to title/body, and the most recently modified user comment supplies
+  current review content.
+- OAuth state and PKCE verifier data are transient Redis data with a ten-minute lifetime;
+  PostgreSQL remains the source of provider-connection business state.
+- Compose uses separate `backend`, `edge` and `egress` networks. PostgreSQL and Redis remain only
+  on the internal backend; web and worker also join egress because OAuth, provider and email
+  adapters require outbound HTTPS. No application process publishes a host port directly.
 
 ## Blockers
 
-None for Milestone 1.
+None for Milestone 2.
 
 Local verification limitations:
 
-- The host only has Python 3.9, so all Python 3.13 checks ran in a disposable Linux container.
+- The host Python is 3.14 while the project targets Python 3.13, so all authoritative Python
+  checks ran in a disposable Python 3.13 Linux container.
 - The GitHub Actions workflow was validated structurally but cannot be executed locally as a
   hosted GitHub run.
 - Local Caddy startup was verified over HTTP. Real-domain certificate issuance/TLS was not
@@ -119,6 +171,17 @@ Local verification limitations:
 - Production email delivery was not sent because no live Resend credentials/domain were placed
   in the local environment; its adapter and Celery registration are covered structurally, while
   a real provider smoke test remains a deployment task.
+- No real Google OAuth consent or Google Play API call can be verified locally without a Google
+  Cloud OAuth client, a Play Console account and access to a real package. Provider boundaries
+  are covered with controlled HTTP/OAuth test doubles.
+- Recovery inspection found the previous session's final combined verification command had no
+  recoverable completion result. Its earlier durable checkpoint reported Ruff and Pyright clean
+  with 27 tests passing, but additional tests were added afterward; the full 30-test suite and all other
+  gates were rerun successfully during recovery.
+- The first recovered production-image build exposed a missing explicit `requests` dependency
+  required by Authlib's Flask integration. The runtime and lock files now pin `requests`,
+  `charset-normalizer`, `urllib3` and Authlib's `joserfc` dependency; no architecture decision
+  changed.
 
 ## Session log
 
@@ -143,3 +206,24 @@ Local verification limitations:
 - Verified the first migration against PostgreSQL through upgrade, downgrade and re-upgrade.
 - Built the production image and started web, worker, beat, PostgreSQL, Redis and Caddy in an
   isolated Compose project; both health endpoints and the signup page returned successfully.
+- Reconstructed the interrupted Milestone 2 session from Git status/diff, recent commits, TODO
+  search, implementation files and tests before resuming. Feature implementation is present;
+  final verification is the first unfinished task.
+- Reran the recovered quality gate: Ruff formatting/lint and strict Pyright passed, and all 29
+  pytest tests passed on Python 3.13.
+- Reran supply-chain checks: npm audit and pip-audit found no known vulnerabilities, and
+  full-history Gitleaks found no leaks.
+- Fixed the production-only Authlib import failure found during the first PostgreSQL migration
+  attempt, then reran Ruff, strict Pyright, 29 tests and pip-audit successfully.
+- Built the corrected production image and verified migration `0002_google_play` on PostgreSQL
+  through upgrade, downgrade and re-upgrade to head.
+- Started all six services from the corrected image in an isolated Compose project. PostgreSQL,
+  Redis and Gunicorn became healthy; Celery worker and Beat started; Caddy returned successful
+  live/readiness responses and served the signup page.
+- Completed Milestone 2 without beginning polling, destinations, billing or product-UI work from
+  later milestones.
+- Diagnosed a real manual OAuth 502 as blocked DNS/HTTPS egress from the internal-only Docker
+  network. Added least-privilege egress networks for web/worker, sanitized transient OAuth
+  failures, corrected the local `PUBLIC_BASE_URL` example, passed Ruff/Pyright and 30 tests, and
+  verified a live HTTPS response from Google's discovery endpoint inside the rebuilt web
+  container.

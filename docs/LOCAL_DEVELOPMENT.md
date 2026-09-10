@@ -19,6 +19,9 @@ docker compose run --rm web alembic upgrade head
 docker compose ps
 ```
 
+Keep `PUBLIC_BASE_URL=http://localhost:8080` in the local `.env`. Production must replace it
+with the deployment's public HTTPS origin.
+
 The local endpoints are:
 
 - `http://localhost:8080/auth/signup` — creates a user and its initial workspace.
@@ -31,6 +34,24 @@ page. Production never exposes the code in the browser: set `RESEND_API_KEY`, `M
 `PUBLIC_BASE_URL` and the Celery worker sends it asynchronously. To enable the internal admin
 skeleton locally, set `INTERNAL_ADMIN_EMAILS` to a comma-separated allowlist before starting
 the stack, then visit `http://localhost:8080/internal` with a verified account.
+
+## Connect a real Google Play account
+
+1. In Google Cloud, enable the Google Play Android Developer API and configure an OAuth consent
+   screen.
+2. Create an OAuth 2.0 **Web application** client.
+3. Register `http://localhost:8080/dashboard/google-play/callback` as an exact authorized
+   redirect URI.
+4. Put the client ID and secret in the ignored `.env` file as `GOOGLE_PLAY_CLIENT_ID` and
+   `GOOGLE_PLAY_CLIENT_SECRET`.
+5. Ensure the Google account used for consent can access the target package in Play Console.
+6. Restart the stack, sign in with a verified ReviewCourier account, and open
+   `http://localhost:8080/dashboard/apps`.
+
+The checked-in credential encryption key is intentionally a local-development value. Before
+using any non-local database, generate a unique 32-byte URL-safe base64 key and keep it outside
+Git. `CREDENTIAL_ENCRYPTION_KEYS` accepts comma-separated `version:key` entries so an old key can
+remain available during rotation; new writes use `CREDENTIAL_ENCRYPTION_ACTIVE_VERSION`.
 
 Follow application logs with:
 

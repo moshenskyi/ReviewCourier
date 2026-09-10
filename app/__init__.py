@@ -6,6 +6,7 @@ from flask_wtf.csrf import CSRFError
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.admin.routes import admin
+from app.apps.routes import apps
 from app.auth.login import init_login_manager
 from app.auth.routes import auth
 from app.config import load_config
@@ -13,6 +14,8 @@ from app.dashboard.routes import dashboard
 from app.extensions import csrf, db, limiter, login_manager, redis_store
 from app.health.routes import health
 from app.main.routes import main
+from app.providers.google_play.oauth import init_google_oauth
+from app.providers.service import credential_cipher_from_config
 
 
 def create_app(
@@ -26,6 +29,8 @@ def create_app(
     if config_overrides:
         app.config.from_mapping(config_overrides)
 
+    credential_cipher_from_config(app.config)
+
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     db.init_app(app)
     redis_store.init_app(app)
@@ -33,9 +38,11 @@ def create_app(
     login_manager.init_app(app)  # pyright: ignore[reportUnknownMemberType]
     limiter.init_app(app)
     init_login_manager()
+    init_google_oauth(app)
     app.register_blueprint(main)
     app.register_blueprint(auth)
     app.register_blueprint(dashboard)
+    app.register_blueprint(apps)
     app.register_blueprint(admin)
     app.register_blueprint(health)
     _register_error_handlers(app)

@@ -24,6 +24,22 @@ Use OAuth 2.0 web-server flow for the SaaS. Request the minimum useful scope and
 
 Do not make service-account JSON upload the standard onboarding route.
 
+Implemented OAuth contract:
+
+- request `openid email` to validate and label the selected Google identity;
+- request `https://www.googleapis.com/auth/androidpublisher`, which the reviews endpoint requires;
+- request offline access and explicit consent so background polling can receive a refresh token;
+- use PKCE S256 and store Authlib-generated OAuth state/code-verifier data in Redis for ten
+  minutes;
+- derive the exact callback from configured `PUBLIC_BASE_URL`, not an untrusted request host;
+- store only validated token fields in a versioned AES-GCM envelope bound to the workspace and
+  provider-connection IDs.
+
+The review mapper selects the most recently modified user comment, treats an embedded tab as
+Google's documented title/body separator, and leaves country unset because `reviews.list` does
+not provide it. Package verification intentionally uses `reviews.list?maxResults=1`; an empty
+review list is still valid proof of access.
+
 ### Polling
 
 There is no review webhook assumed for MVP; reviews are polled.
