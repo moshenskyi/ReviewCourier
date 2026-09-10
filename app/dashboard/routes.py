@@ -36,11 +36,17 @@ def overview() -> ResponseReturnValue:
     if user is None:
         return redirect(url_for("auth.verify_email"))
     workspace = _current_workspace(user)
-    app_count = len(AppRepository(get_db_session()).list_for_workspace(workspace.id))
+    connected_apps = AppRepository(get_db_session()).list_for_workspace(workspace.id)
     return render_template(
         "dashboard/overview.html",
         workspace=workspace,
-        metrics={"apps": app_count, "destinations": 0, "reviews": 0, "failed_deliveries": 0},
+        connected_apps=connected_apps,
+        metrics={
+            "apps": len(connected_apps),
+            "destinations": 0,
+            "reviews": 0,
+            "failed_deliveries": 0,
+        },
         logout_form=EmptyForm(),
     )
 

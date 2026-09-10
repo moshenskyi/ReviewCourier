@@ -123,6 +123,8 @@ for user review.
   Redis transport below 6.5.
 - [x] Restored the documented Python 3.13 runtime after an unsupported 3.14 image update and
   constrained package metadata and Docker Dependabot updates to the 3.13 line.
+- [x] Corrected connected-state UI copy and made the overview render its tenant-scoped connected
+  app cards instead of showing an unconditional empty state.
 
 ### In progress
 
@@ -291,3 +293,6 @@ Local verification limitations:
 - Reverted both application Docker stages from Python 3.14 to 3.13, constrained
   `requires-python` to `<3.14`, and suppressed Python 3.14+ Docker updates until the Celery stack
   officially supports that runtime.
+- Replaced misleading `Healthy` labels with `Connected` on the Apps screen and fixed the overview
+  to list verified apps when its connected-app metric is nonzero; added browser-flow regression
+  coverage and passed Ruff, strict Pyright and all 34 tests on Python 3.13.
