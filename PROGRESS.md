@@ -92,6 +92,7 @@ for user review.
 - [x] Fixed manual Google OAuth's Compose 502: web and worker have explicit outbound networking
   while PostgreSQL/Redis remain private, and transient Google discovery failures return a
   sanitized dashboard error. Live outbound HTTPS to Google's discovery endpoint was verified.
+<<<<<<< Updated upstream
 - [x] Minute-based Celery Beat due-app scheduler with PostgreSQL `FOR UPDATE SKIP LOCKED` claims,
   random durable lease tokens and expiry-based crash recovery.
 - [x] Broker dispatch failures release claims immediately; stale/redelivered task leases perform
@@ -112,6 +113,10 @@ for user review.
   tasks, accepted a live scheduler task through Redis, and web readiness remained healthy.
 - [x] Milestone 3 quality/security gates pass: Ruff, strict Pyright, 34 tests, pip-audit, npm audit
   and full-history Gitleaks.
+=======
+- [x] Fixed Gitleaks pull-request CI authorization by granting its job read-only PR metadata
+  access, and migrated the action to its Node 24-compatible v3 release.
+>>>>>>> Stashed changes
 
 ### In progress
 
@@ -261,8 +266,13 @@ Local verification limitations:
   failures, corrected the local `PUBLIC_BASE_URL` example, passed Ruff/Pyright and 30 tests, and
   verified a live HTTPS response from Google's discovery endpoint inside the rebuilt web
   container.
+<<<<<<< Updated upstream
 - Implemented Milestone 3 durable scheduling, polling, review/event persistence, deduplication,
   edit detection, retries and health states without beginning a destination integration.
 - Verified 34 tests plus Ruff, strict Pyright, pip-audit, npm audit and Gitleaks; exercised migration
   `0003_polling` in both directions on PostgreSQL 17 and ran the scheduler task through Redis on
   the full Compose stack.
+=======
+- Fixed the Gitleaks PR scan's GitHub API 403 with job-scoped `pull-requests: read`; upgraded the
+  secret-scan job to `gitleaks-action@v3` and `checkout@v6` for the supported Node 24 runtime.
+>>>>>>> Stashed changes
