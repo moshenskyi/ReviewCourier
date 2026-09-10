@@ -58,18 +58,24 @@ class GooglePlayReviewsClient:
     @staticmethod
     def _parse_response(response: httpx.Response) -> ReviewsListResponse:
         if response.status_code == 401:
-            raise ConnectionNeedsAttentionError("Reconnect Google Play to continue.")
+            raise ConnectionNeedsAttentionError(
+                "Reconnect Google Play to continue.", code="oauth_invalid"
+            )
         if response.status_code in {403, 404}:
             raise ConnectionNeedsAttentionError(
                 "Google Play could not access that package. "
-                "Check the package name and account permissions."
+                "Check the package name and account permissions.",
+                code="package_access_denied",
             )
         if response.status_code == 429:
             raise ProviderRateLimitedError(
-                "Google Play rate-limited this request. Try again shortly."
+                "Google Play rate-limited this request. Try again shortly.",
+                code="google_play_rate_limited",
             )
         if response.status_code >= 500:
-            raise TransientProviderError("Google Play is temporarily unavailable.")
+            raise TransientProviderError(
+                "Google Play is temporarily unavailable.", code="google_play_unavailable"
+            )
         if response.is_error:
             raise PermanentProviderError("Google Play rejected the request.")
         try:

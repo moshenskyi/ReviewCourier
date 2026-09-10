@@ -16,6 +16,7 @@ from app.health.routes import health
 from app.main.routes import main
 from app.providers.google_play.oauth import init_google_oauth
 from app.providers.service import credential_cipher_from_config
+from app.reviews import models as review_models
 
 
 def create_app(
@@ -23,6 +24,7 @@ def create_app(
     config_overrides: Mapping[str, Any] | None = None,
 ) -> Flask:
     """Create and configure a ReviewCourier Flask application."""
+    _ = review_models  # Import registers review tables and ORM relationships with SQLAlchemy.
     app = Flask(__name__)
     app.config.from_mapping(load_config(profile))
 

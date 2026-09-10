@@ -79,6 +79,7 @@ def verify_and_add_google_play_app(
         mobile_app.display_name = package_name
         repository.add(mobile_app)
     mobile_app.status = AppStatus.CONNECTED.value
+    mobile_app.next_poll_at = utc_now()
     mobile_app.last_verified_at = utc_now()
     connection.status = ConnectionStatus.CONNECTED.value
     connection.last_error_code = None
