@@ -2,7 +2,8 @@
 
 ReviewCourier is a modular Flask application that will deliver mobile app reviews to the
 tools where product teams already work. Milestones 0 and 1 provide the production-oriented
-runtime, account/workspace model, authentication flow and initial dashboard shell.
+runtime, account/workspace model, authentication flow, dashboard shell and Google Play
+connection boundary.
 
 ## Requirements
 

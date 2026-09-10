@@ -2,6 +2,7 @@ import os
 from typing import Any
 
 _PROFILES = {"local", "test", "production"}
+_LOCAL_ENCRYPTION_KEYS = "1:cmV2aWV3Y291cmllci1sb2NhbC1rZXktMzJieXRlcyE="
 
 
 def load_config(profile: str | None = None) -> dict[str, Any]:
@@ -35,6 +36,9 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
                 "RESEND_API_KEY": os.getenv("RESEND_API_KEY"),
                 "MAIL_FROM": os.getenv("MAIL_FROM"),
                 "PUBLIC_BASE_URL": os.getenv("PUBLIC_BASE_URL"),
+                "GOOGLE_PLAY_CLIENT_ID": os.getenv("GOOGLE_PLAY_CLIENT_ID"),
+                "GOOGLE_PLAY_CLIENT_SECRET": os.getenv("GOOGLE_PLAY_CLIENT_SECRET"),
+                "CREDENTIAL_ENCRYPTION_KEYS": os.getenv("CREDENTIAL_ENCRYPTION_KEYS"),
             }.items()
             if not value
         ]
@@ -81,6 +85,14 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         "RESEND_API_KEY": os.getenv("RESEND_API_KEY"),
         "MAIL_FROM": os.getenv("MAIL_FROM", "ReviewCourier <onboarding@example.invalid>"),
         "PUBLIC_BASE_URL": os.getenv("PUBLIC_BASE_URL", "http://localhost:8080"),
+        "GOOGLE_PLAY_CLIENT_ID": os.getenv("GOOGLE_PLAY_CLIENT_ID", ""),
+        "GOOGLE_PLAY_CLIENT_SECRET": os.getenv("GOOGLE_PLAY_CLIENT_SECRET", ""),
+        "CREDENTIAL_ENCRYPTION_KEYS": os.getenv(
+            "CREDENTIAL_ENCRYPTION_KEYS", _LOCAL_ENCRYPTION_KEYS
+        ),
+        "CREDENTIAL_ENCRYPTION_ACTIVE_VERSION": int(
+            os.getenv("CREDENTIAL_ENCRYPTION_ACTIVE_VERSION", "1")
+        ),
         "EXPOSE_VERIFICATION_CODE": selected_profile != "production",
         "INTERNAL_ADMIN_EMAILS": tuple(
             email.strip().casefold()

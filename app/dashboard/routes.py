@@ -7,6 +7,7 @@ from flask import Blueprint, abort, redirect, render_template, url_for
 from flask.typing import ResponseReturnValue
 from flask_login import current_user, login_required
 
+from app.apps.repository import AppRepository
 from app.auth.forms import EmptyForm
 from app.auth.models import User
 from app.extensions import get_db_session
@@ -35,10 +36,11 @@ def overview() -> ResponseReturnValue:
     if user is None:
         return redirect(url_for("auth.verify_email"))
     workspace = _current_workspace(user)
+    app_count = len(AppRepository(get_db_session()).list_for_workspace(workspace.id))
     return render_template(
         "dashboard/overview.html",
         workspace=workspace,
-        metrics={"apps": 0, "destinations": 0, "reviews": 0, "failed_deliveries": 0},
+        metrics={"apps": app_count, "destinations": 0, "reviews": 0, "failed_deliveries": 0},
         logout_form=EmptyForm(),
     )
 
@@ -55,12 +57,6 @@ def _placeholder(title: str, description: str) -> ResponseReturnValue:
         workspace=workspace,
         logout_form=EmptyForm(),
     )
-
-
-@dashboard.get("/apps")
-@login_required
-def apps() -> ResponseReturnValue:
-    return _placeholder("Apps", "Google Play app connections arrive in Milestone 2.")
 
 
 @dashboard.get("/destinations")

@@ -14,8 +14,8 @@
     </div>
     <section class="mt-8 rounded-2xl border border-dashed border-slate-700 p-8 text-center">
       <h2 class="text-lg font-semibold">No apps connected yet</h2>
-      <p class="mt-2 text-slate-400">Connect your first Google Play app in the next onboarding step.</p>
-      <span class="mt-5 inline-block rounded-xl bg-slate-800 px-4 py-2 text-sm text-slate-500">Google Play connection arrives in Milestone 2</span>
+      <p class="mt-2 text-slate-400">Connect your first Google Play app to start receiving reviews.</p>
+      <a href="{{ url_for('apps.index') }}" class="mt-5 inline-block rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-400">Connect Google Play</a>
     </section>
   {% endcall %}
 {% endblock %}

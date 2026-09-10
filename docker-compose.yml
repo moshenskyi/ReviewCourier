@@ -24,6 +24,9 @@ x-app: &app
 services:
   web:
     <<: *app
+    networks:
+      - backend
+      - egress
     command:
       - gunicorn
       - --bind=0.0.0.0:8000
@@ -47,6 +50,9 @@ services:
 
   worker:
     <<: *app
+    networks:
+      - backend
+      - egress
     healthcheck:
       disable: true
     command:
@@ -126,5 +132,6 @@ volumes:
 
 networks:
   edge:
+  egress:
   backend:
     internal: true

@@ -44,7 +44,10 @@ Redis
 Celery
 ```
 
-Use firewall + Docker network boundaries.
+Use firewall + Docker network boundaries. PostgreSQL and Redis stay on an internal backend
+network. Web and worker processes also join a separate outbound-capable network because OAuth,
+email and provider adapters require internet access; no application container publishes a host
+port directly.
 
 ## Generated images
 
