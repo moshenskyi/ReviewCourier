@@ -60,6 +60,12 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         "timezone": "UTC",
         "enable_utc": True,
         "worker_prefetch_multiplier": 1,
+        "beat_schedule": {
+            "poll-due-apps-every-minute": {
+                "task": "app.tasks.polling.schedule_due_apps",
+                "schedule": 60.0,
+            }
+        },
     }
     if selected_profile == "test":
         celery_config.update(task_always_eager=True, task_eager_propagates=True)
