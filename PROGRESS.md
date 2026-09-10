@@ -8,11 +8,12 @@ Last updated: **2026-09-10**
 ## Current status
 
 **Phase:** Implementation  
-**Current milestone:** Milestone 2 — Google Play complete
+**Current milestone:** Milestone 3 — Polling complete
 
-**Code status:** Google Play OAuth, encrypted credentials, package verification, review adapter
-and normalized mapper are implemented and verified. The Milestone 2 changes remain uncommitted
-in the working tree for user review.
+**Code status:** Durable scheduling, leased/idempotent Google Play polling, review persistence,
+deduplication, meaningful-edit events, retry/backoff and connection-health transitions are
+implemented and verified. The Milestone 2 and 3 changes remain uncommitted in the working tree
+for user review.
 
 ### Completed
 
@@ -91,14 +92,40 @@ in the working tree for user review.
 - [x] Fixed manual Google OAuth's Compose 502: web and worker have explicit outbound networking
   while PostgreSQL/Redis remain private, and transient Google discovery failures return a
   sanitized dashboard error. Live outbound HTTPS to Google's discovery endpoint was verified.
+- [x] Minute-based Celery Beat due-app scheduler with PostgreSQL `FOR UPDATE SKIP LOCKED` claims,
+  random durable lease tokens and expiry-based crash recovery.
+- [x] Broker dispatch failures release claims immediately; stale/redelivered task leases perform
+  no provider request.
+- [x] Review and notification-event persistence with tenant-linked foreign keys, JSONB provider
+  snapshots, review uniqueness and revision-specific event idempotency.
+- [x] Meaningful normalized content hashing deduplicates unchanged reviews and detects edits while
+  ignoring timestamp-only/raw-payload-only changes.
+- [x] Paginated Google Play polling, background OAuth refresh and no database transaction held
+  during provider requests.
+- [x] Transient failures retry four times with exponential backoff and jitter; durable leases are
+  extended across retries and safely released after exhaustion.
+- [x] Healthy, retrying and needs-attention app/connection states with sanitized persisted errors
+  and visible dashboard status.
+- [x] Reversible `0003_polling` migration verified through upgrade, downgrade and re-upgrade on
+  PostgreSQL 17.
+- [x] Milestone 3 production image and full Compose stack verified; worker registered both polling
+  tasks, accepted a live scheduler task through Redis, and web readiness remained healthy.
+- [x] Milestone 3 quality/security gates pass: Ruff, strict Pyright, 34 tests, pip-audit, npm audit
+  and full-history Gitleaks.
+- [x] Fixed Gitleaks pull-request CI authorization by granting its job read-only PR metadata
+  access, and migrated the action to its Node 24-compatible v3 release.
+- [x] Allowlisted the exact Google Play pagination call that Gitleaks' generic API-key rule
+  misclassified; the line forwards runtime variables and contains no credential literal.
+- [x] Disabled optional Gitleaks PR comments so the read-only scanner reports through the job
+  summary and SARIF artifact without producing a write-permission warning.
+- [x] Configured scheduled Dependabot version-update PRs for every ecosystem to target `develop`.
 
 ### In progress
 
-- [ ] None. Milestone 3 has not started.
+- [ ] None. Milestone 4 has not started.
 
 ### Not started
 
-- [ ] Poll scheduler/deduplication.
 - [ ] First messenger destination.
 - [ ] Review-card renderer.
 - [ ] Daily digest.
@@ -107,11 +134,11 @@ in the working tree for user review.
 
 ## Next actions
 
-1. Begin Milestone 3 by designing the due-app scheduler and durable lease/concurrency boundary.
-2. Add persisted reviews with `(app_id, provider, external_id)` uniqueness and meaningful-edit
-   detection.
-3. Add idempotent polling tasks, retry/backoff behavior and connection-health transitions.
-4. Keep all provider calls out of web requests except explicit package verification.
+1. Begin Milestone 4 by choosing Discord or Telegram as the first destination.
+2. Add encrypted destination configuration, a tenant-scoped connection flow and send-test action.
+3. Consume durable review notification events idempotently and persist delivery attempts/history.
+4. Complete the first end-to-end value path against a real Google Play app and destination when
+   credentials are available.
 
 ## Known assumptions / unresolved decisions
 
@@ -155,10 +182,21 @@ in the working tree for user review.
 - Compose uses separate `backend`, `edge` and `egress` networks. PostgreSQL and Redis remain only
   on the internal backend; web and worker also join egress because OAuth, provider and email
   adapters require outbound HTTPS. No application process publishes a host port directly.
+- Poll claims are stored on each app as a random UUID plus a 15-minute expiry. PostgreSQL row
+  locking prevents concurrent scheduler claims; task-side token checks reject stale deliveries.
+- Successful polling schedules the next run at the configured frequency plus 0–10% jitter capped
+  at 15 minutes. Existing and newly verified apps become immediately due.
+- Normalized meaningful fields drive SHA-256 content hashes. Provider timestamps and raw payloads
+  are retained as observation/debug metadata but do not alone create edit events.
+- Validated Google review payloads are retained in JSONB for debugging and future delivery
+  snapshots; retention/deletion policy remains a Milestone 9 production-hardening task.
+- Transient provider errors use at most four in-task retries with exponential backoff/jitter.
+  Exhaustion returns the app to its normal persisted schedule in `retrying` health rather than
+  creating an unbounded retry loop.
 
 ## Blockers
 
-None for Milestone 2.
+None for Milestone 3.
 
 Local verification limitations:
 
@@ -174,6 +212,9 @@ Local verification limitations:
 - No real Google OAuth consent or Google Play API call can be verified locally without a Google
   Cloud OAuth client, a Play Console account and access to a real package. Provider boundaries
   are covered with controlled HTTP/OAuth test doubles.
+- Polling was verified against controlled paginated Google responses and through the real
+  PostgreSQL/Redis/Celery boundaries, but no real review was fetched for the same credential
+  limitation.
 - Recovery inspection found the previous session's final combined verification command had no
   recoverable completion result. Its earlier durable checkpoint reported Ruff and Pyright clean
   with 27 tests passing, but additional tests were added afterward; the full 30-test suite and all other
@@ -227,3 +268,17 @@ Local verification limitations:
   failures, corrected the local `PUBLIC_BASE_URL` example, passed Ruff/Pyright and 30 tests, and
   verified a live HTTPS response from Google's discovery endpoint inside the rebuilt web
   container.
+- Implemented Milestone 3 durable scheduling, polling, review/event persistence, deduplication,
+  edit detection, retries and health states without beginning a destination integration.
+- Verified 34 tests plus Ruff, strict Pyright, pip-audit, npm audit and Gitleaks; exercised migration
+  `0003_polling` in both directions on PostgreSQL 17 and ran the scheduler task through Redis on
+  the full Compose stack.
+- Fixed the Gitleaks PR scan's GitHub API 403 with job-scoped `pull-requests: read`; upgraded the
+  secret-scan job to `gitleaks-action@v3` and `checkout@v6` for the supported Node 24 runtime.
+- Classified the subsequent `generic-api-key` finding in `app/reviews/polling.py` as a false
+  positive and added a narrowly anchored line allowlist without weakening other secret checks;
+  pinned Gitleaks 8.24.3 then scanned the exact two-commit PR range with no leaks found.
+- Disabled Gitleaks' optional PR-comment attempt to preserve least-privilege read-only workflow
+  permissions; leak details remain available through the job summary and SARIF artifact.
+- Configured pip, Docker, npm and GitHub Actions Dependabot version updates to open against
+  `develop`; GitHub-managed security updates continue to target the repository default branch.
