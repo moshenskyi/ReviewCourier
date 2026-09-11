@@ -5,12 +5,12 @@ Redis. Do not create a Celery Beat service.
 
 ## Services
 
-Create three services from this repository and override the start command for each service in
-Railway's service settings:
+Create three services from this repository. The Web service can use the image's default command;
+override the start command for Worker and Poller in Railway's service settings:
 
 | Service | Start command | Lifetime |
 |---|---|---|
-| Web | `gunicorn --bind=0.0.0.0:$PORT --workers=2 --threads=4 --timeout=30 --no-control-socket --access-logfile=- --error-logfile=- wsgi:app` | Always running |
+| Web | Image default (`gunicorn` binds to `${PORT:-8000}`) | Always running |
 | Worker | `celery --app=app.tasks.celery_app:celery_app worker --loglevel=INFO --concurrency=2` | Always running |
 | Poller | `flask --app wsgi:app poll-reviews` | Exits after each run |
 
@@ -31,7 +31,14 @@ manual or cross-service invocations cannot overlap.
 Attach the same PostgreSQL database and Redis service to Web, Worker, and Poller. Provide every
 service with the production variables documented in `.env.example`; at minimum, use Railway
 reference variables for `DATABASE_URL` and `REDIS_URL`, set `CELERY_BROKER_URL` to the Redis URL,
-and set `REVIEWCOURIER_ENV=production`.
+and set `REVIEWCOURIER_ENV=production` (or `staging` for a staging environment). Both deployed
+profiles require the same explicit secrets and enable the same secure browser controls.
+
+Set `PUBLIC_BASE_URL` to the Web service's external Railway HTTPS URL, with no internal port
+suffix (for example, `https://reviewcourier.example.com`, not a URL ending in `:8000`). Railway's
+runtime variables override Dockerfile defaults, so `REVIEWCOURIER_ENV=staging` can select the
+staging profile when appropriate. `SITE_ADDRESS`, `HTTP_PORT`, and `HTTPS_PORT` configure the
+local Caddy stack and are not required by Railway.
 
 Railway may provide `DATABASE_URL` with a plain `postgres://` or `postgresql://` scheme. The
 application automatically normalizes either form to the installed Psycopg 3 SQLAlchemy driver.

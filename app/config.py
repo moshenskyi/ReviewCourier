@@ -3,7 +3,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-_PROFILES = {"local", "test", "production"}
+_DEPLOYED_PROFILES = {"production", "staging"}
+_PROFILES = {"local", "test", *_DEPLOYED_PROFILES}
 _LOCAL_ENCRYPTION_KEYS = "1:cmV2aWV3Y291cmllci1sb2NhbC1rZXktMzJieXRlcyE="
 
 
@@ -30,7 +31,9 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
 
     database_url = _normalize_database_url(database_url)
 
-    if selected_profile == "production":
+    is_deployed = selected_profile in _DEPLOYED_PROFILES
+
+    if is_deployed:
         missing = [
             name
             for name, value in {
@@ -51,7 +54,7 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         ]
         if missing:
             raise RuntimeError(
-                "Production configuration is missing required environment variables: "
+                "Deployed configuration is missing required environment variables: "
                 + ", ".join(missing)
             )
 
@@ -73,6 +76,7 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
 
     config: dict[str, Any] = {
         "ENVIRONMENT": selected_profile,
+        "DEPLOYED_ENVIRONMENT": is_deployed,
         "TESTING": selected_profile == "test",
         "DEBUG": selected_profile == "local",
         "SECRET_KEY": secret_key,
@@ -82,13 +86,13 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         "CELERY": celery_config,
         "SESSION_COOKIE_HTTPONLY": True,
         "SESSION_COOKIE_SAMESITE": "Lax",
-        "SESSION_COOKIE_SECURE": selected_profile == "production",
+        "SESSION_COOKIE_SECURE": is_deployed,
         "MAX_CONTENT_LENGTH": 1 * 1024 * 1024,
         "WTF_CSRF_TIME_LIMIT": 3600,
         "RATELIMIT_ENABLED": selected_profile != "test",
         "RATELIMIT_STORAGE_URI": "memory://" if selected_profile == "test" else redis_url,
         "RATELIMIT_STRATEGY": "fixed-window",
-        "MAIL_DELIVERY_MODE": "resend" if selected_profile == "production" else "development",
+        "MAIL_DELIVERY_MODE": "resend" if is_deployed else "development",
         "RESEND_API_KEY": os.getenv("RESEND_API_KEY"),
         "MAIL_FROM": os.getenv("MAIL_FROM", "ReviewCourier <onboarding@example.invalid>"),
         "PUBLIC_BASE_URL": os.getenv("PUBLIC_BASE_URL", "http://localhost:8080"),
@@ -103,7 +107,7 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         "CREDENTIAL_ENCRYPTION_ACTIVE_VERSION": int(
             os.getenv("CREDENTIAL_ENCRYPTION_ACTIVE_VERSION", "1")
         ),
-        "EXPOSE_VERIFICATION_CODE": selected_profile != "production",
+        "EXPOSE_VERIFICATION_CODE": not is_deployed,
         "INTERNAL_ADMIN_EMAILS": tuple(
             email.strip().casefold()
             for email in os.getenv("INTERNAL_ADMIN_EMAILS", "").split(",")
@@ -112,7 +116,7 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         "SESSION_COOKIE_NAME": "reviewcourier_session",
         "REMEMBER_COOKIE_HTTPONLY": True,
         "REMEMBER_COOKIE_SAMESITE": "Lax",
-        "REMEMBER_COOKIE_SECURE": selected_profile == "production",
+        "REMEMBER_COOKIE_SECURE": is_deployed,
     }
     if not database_url.startswith("sqlite"):
         config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}

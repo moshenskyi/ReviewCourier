@@ -154,6 +154,9 @@ changes remain uncommitted in the working tree for user review.
   Celery-native delayed retries while retaining their durable delivery lease.
 - [x] Railway deployment documentation defines separate web/worker/poller services and the
   initial `0 17 * * *` UTC schedule; plain Railway PostgreSQL URLs are normalized to Psycopg 3.
+- [x] The shared production image binds Gunicorn and its live healthcheck to Railway's runtime
+  `PORT`, with port 8000 as the local fallback; Railway runtime environment values override the
+  image default, and staging receives the same security controls as production.
 - [x] Cron migration quality gates pass: Ruff, strict Pyright, 49 tests, production Python 3.13
   image build, Compose validation and reversible `0005_cron_polling` migration on PostgreSQL 17.
 
