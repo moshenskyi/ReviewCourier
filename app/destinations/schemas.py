@@ -51,6 +51,13 @@ class TelegramSendResponse(BaseModel):
     result: TelegramSendResponseMessage | None = None
 
 
+class TelegramBooleanResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    ok: bool
+    result: bool | None = None
+
+
 class TelegramErrorParameters(BaseModel):
     model_config = ConfigDict(extra="ignore")
 

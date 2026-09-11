@@ -3,6 +3,8 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
+from app.rendering.domain import ReviewCardData
+
 
 class DestinationType(StrEnum):
     TELEGRAM = "telegram"
@@ -40,6 +42,7 @@ class DeliveryClaim:
 class TelegramMessage:
     chat_id: str
     text: str
+    review_card: ReviewCardData | None = None
 
 
 @dataclass(frozen=True, slots=True)

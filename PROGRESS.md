@@ -154,11 +154,20 @@ changes remain uncommitted in the working tree for user review.
   Celery-native delayed retries while retaining their durable delivery lease.
 - [x] Railway deployment documentation defines separate web/worker/poller services and the
   initial `0 17 * * *` UTC schedule; plain Railway PostgreSQL URLs are normalized to Psycopg 3.
+- [x] Idempotent `flask --app wsgi:app telegram configure` deployment command registers the
+  Telegram webhook, authenticated secret, allowed updates and `/connect` command menu without
+  printing credentials; missing or invalid connect codes now receive actionable bot guidance.
+- [x] Telegram bot-configuration changes pass all 54 tests, Ruff formatting/lint and strict
+  Pyright on the documented Python 3.13 runtime.
 - [x] The shared production image binds Gunicorn and its live healthcheck to Railway's runtime
   `PORT`, with port 8000 as the local fallback; Railway runtime environment values override the
   image default, and staging receives the same security controls as production.
 - [x] Cron migration quality gates pass: Ruff, strict Pyright, 49 tests, production Python 3.13
   image build, Compose validation and reversible `0005_cron_polling` migration on PostgreSQL 17.
+- [x] Destination names on the Destinations and Deliveries screens include accessible,
+  provider-specific icons, with variants ready for Telegram, Slack, Discord, email and webhooks.
+- [x] Telegram test deliveries use the production review-message formatter with realistic,
+  clearly labeled sample review content instead of a generic connection sentence.
 
 ### In progress
 
@@ -175,7 +184,8 @@ changes remain uncommitted in the working tree for user review.
 
 1. Create the Railway web, worker and poller services described in `docs/RAILWAY.md`, apply
    migration `0005_cron_polling`, and set the poller cron schedule to `0 17 * * *` UTC.
-2. Configure the platform Telegram bot and register the production webhook with its secret token.
+2. Run `flask --app wsgi:app telegram configure` in each deployed Web environment and complete
+   the live private-chat/group connection acceptance test.
 3. Complete the live acceptance path against a real Google Play app and Telegram chat when both
    provider credentials are available.
 4. Begin Milestone 5 with Slack OAuth, then verified email and the signed generic webhook with
@@ -238,7 +248,8 @@ changes remain uncommitted in the working tree for user review.
 - Telegram connect codes contain 144 random bits, expire after 15 minutes, work once and are
   persisted only as HMAC-SHA-256 digests keyed by the application secret.
 - Telegram webhooks require the configured Bot API secret header and persist update IDs for replay
-  protection. Incoming commands are limited to `/connect CODE` and deep-linked `/start CODE`.
+  protection. Incoming commands are limited to `/connect CODE` and deep-linked `/start CODE`;
+  missing or invalid codes receive sanitized guidance through Telegram's webhook response.
 - Destination configuration uses the existing versioned credential encryption keys with
   destination/workspace/type associated data. Disconnect wipes ciphertext and prevents pending
   messages from being sent to a later reconnection.
@@ -285,6 +296,21 @@ Local verification limitations:
 ## Session log
 
 ### 2026-09-11
+
+- Removed the temporary authenticated browser-preview route after visual verification; review-card
+  validation now uses staging Telegram deliveries. The worker continues to embed the trusted static
+  stylesheet when rendering screenshots.
+
+- Reworked Telegram test deliveries to look like real review notifications while retaining a
+  clear test-data footer, and shared the formatter with production review deliveries. Added the
+  Playwright/Jinja review-card renderer and multipart Telegram photo upload with text fallback.
+  Verified Ruff, strict Pyright, all 62 tests, the production image build and a real 1200×630
+  Chromium PNG render.
+
+- Added a shared destination identity treatment so provider icons disambiguate destinations with
+  identical names in connection cards and delivery history. Normalized the supplied Telegram,
+  Slack, Discord, email and webhook artwork to consistent 24px SVG assets and optical sizing.
+  Verified the CSS build, Ruff, strict Pyright and all 60 tests.
 
 - Replaced Celery Beat with a finite Railway cron poller, PostgreSQL overlap protection, durable
   execution history and migration `0005_cron_polling`.
