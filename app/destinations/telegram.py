@@ -13,9 +13,14 @@ from app.destinations.errors import (
     PermanentDestinationError,
     TransientDestinationError,
 )
-from app.destinations.schemas import TelegramErrorResponse, TelegramSendResponse
+from app.destinations.schemas import (
+    TelegramBooleanResponse,
+    TelegramErrorResponse,
+    TelegramSendResponse,
+)
 
 _CLIENT_KEY = "reviewcourier.telegram_client"
+_MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
 
 class TelegramClient:
@@ -44,6 +49,88 @@ class TelegramClient:
             raise TransientDestinationError(
                 "Telegram is temporarily unreachable.", code="telegram_unreachable"
             ) from error
+
+    def send_photo(self, chat_id: str, photo: bytes, caption: str) -> DeliveryResult:
+        if not photo.startswith(b"\x89PNG\r\n\x1a\n") or len(photo) > _MAX_PHOTO_BYTES:
+            raise PermanentDestinationError(
+                "The generated review card is invalid.", code="telegram_invalid_photo"
+            )
+        data = {"chat_id": chat_id, "caption": caption[:1024]}
+        files = {"photo": ("reviewcourier-test.png", photo, "image/png")}
+        try:
+            if self._client is not None:
+                response = self._client.post("/sendPhoto", data=data, files=files)
+                return self._parse_response(response)
+            token = quote(self._bot_token, safe=":")
+            with httpx.Client(
+                base_url=f"https://api.telegram.org/bot{token}",
+                timeout=httpx.Timeout(20.0, connect=3.0),
+            ) as client:
+                response = client.post("/sendPhoto", data=data, files=files)
+                return self._parse_response(response)
+        except (httpx.TimeoutException, httpx.NetworkError) as error:
+            raise TransientDestinationError(
+                "Telegram is temporarily unreachable.", code="telegram_unreachable"
+            ) from error
+
+    def configure_bot(self, webhook_url: str, webhook_secret: str) -> None:
+        self._post_configuration(
+            "/setWebhook",
+            {
+                "url": webhook_url,
+                "secret_token": webhook_secret,
+                "allowed_updates": ["message", "channel_post"],
+            },
+        )
+        self._post_configuration(
+            "/setMyCommands",
+            {
+                "commands": [
+                    {
+                        "command": "connect",
+                        "description": "Connect this chat using a one-time dashboard code",
+                    }
+                ]
+            },
+        )
+
+    def _post_configuration(self, path: str, payload: Mapping[str, object]) -> None:
+        try:
+            if self._client is not None:
+                response = self._client.post(path, json=payload)
+            else:
+                token = quote(self._bot_token, safe=":")
+                with httpx.Client(
+                    base_url=f"https://api.telegram.org/bot{token}",
+                    timeout=httpx.Timeout(10.0, connect=3.0),
+                ) as client:
+                    response = client.post(path, json=payload)
+        except (httpx.TimeoutException, httpx.NetworkError) as error:
+            raise TransientDestinationError(
+                "Telegram is temporarily unreachable.", code="telegram_unreachable"
+            ) from error
+        if response.status_code in {401, 403}:
+            raise DestinationNeedsAttentionError(
+                "Telegram rejected the configured bot token.", code="telegram_invalid_bot_token"
+            )
+        if response.status_code == 429 or response.status_code >= 500:
+            raise TransientDestinationError(
+                "Telegram is temporarily unavailable.", code="telegram_unavailable"
+            )
+        if response.is_error:
+            raise PermanentDestinationError(
+                "Telegram rejected the bot configuration.", code="telegram_configuration_rejected"
+            )
+        try:
+            parsed = TelegramBooleanResponse.model_validate(response.json())
+        except (ValueError, ValidationError) as error:
+            raise PermanentDestinationError(
+                "Telegram returned an invalid response.", code="telegram_invalid_response"
+            ) from error
+        if not parsed.ok or parsed.result is not True:
+            raise PermanentDestinationError(
+                "Telegram rejected the bot configuration.", code="telegram_configuration_rejected"
+            )
 
     @staticmethod
     def _parse_response(response: httpx.Response) -> DeliveryResult:

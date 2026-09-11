@@ -184,6 +184,18 @@ In production, register exactly this HTTPS webhook URL with Telegram:
 {PUBLIC_BASE_URL}/webhooks/telegram
 ```
 
+Configure both the webhook and the bot's supported command menu idempotently from the deployed
+environment:
+
+```text
+flask --app wsgi:app telegram configure
+```
+
+The command derives the webhook URL from `PUBLIC_BASE_URL`, registers `message` and
+`channel_post` updates with `TELEGRAM_WEBHOOK_SECRET`, and publishes `/connect` in Telegram's
+command menu. It reads the bot token and secret from environment configuration and never prints
+them. Re-run it after changing the public URL, webhook secret or supported commands.
+
 Pass `TELEGRAM_WEBHOOK_SECRET` as Bot API `setWebhook.secret_token` and subscribe to `message`
 and `channel_post` updates. The application rejects requests without the matching
 `X-Telegram-Bot-Api-Secret-Token` header. The secret must use only `A-Z`, `a-z`, `0-9`, `_` and
@@ -194,6 +206,9 @@ SHA-256 digests. Telegram update IDs are persisted for replay protection. Chat i
 stored inside the same versioned AES-GCM envelope used for other provider credentials and are
 bound to destination/workspace/type through authenticated associated data.
 
+When `/connect` or `/start` arrives without a valid code, the webhook response directs the user
+to generate a fresh code in Dashboard → Destinations instead of silently ignoring the command.
+
 Review and test messages are queued in PostgreSQL before dispatch. Web actions and the daily
 poller dispatch queued deliveries, while transient delivery retries use Celery's retry mechanism
 with the same durable lease. Telegram does not offer an application-supplied
@@ -203,6 +218,10 @@ that unavoidable window.
 
 Messages use plain Bot API text without `parse_mode`, so review text cannot inject Telegram
 Markdown or HTML. Link previews are disabled and text is bounded to Telegram's message limit.
+
+Manual test deliveries render a clearly labeled 1200×630 sample review card from a safe DTO and
+Jinja template in the Celery worker, then upload the PNG through Telegram `sendPhoto`. If Chromium
+rendering fails, delivery falls back to the equivalent plain-text sample.
 
 ## Email
 

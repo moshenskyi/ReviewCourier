@@ -122,6 +122,17 @@ def telegram_webhook() -> ResponseReturnValue:
     )
     if result == "connected":
         _kick_delivery_scheduler()
+    if result == "invalid_code" and update.incoming_message is not None:
+        return {
+            "method": "sendMessage",
+            "chat_id": update.incoming_message.chat.id,
+            "text": (
+                "Generate a new one-time code in ReviewCourier under "
+                "Dashboard → Destinations, then send /connect CODE. "
+                "Codes expire after 15 minutes and work once."
+            ),
+            "link_preview_options": {"is_disabled": True},
+        }
     return "", 204
 
 

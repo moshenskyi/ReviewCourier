@@ -49,6 +49,16 @@ Run migrations as a distinct deployment step before starting the new image:
 alembic upgrade head
 ```
 
+After the Web service is healthy, configure the Telegram webhook and command menu once from the
+Web service environment:
+
+```text
+flask --app wsgi:app telegram configure
+```
+
+The operation is idempotent. Run it again whenever `PUBLIC_BASE_URL`, `TELEGRAM_WEBHOOK_SECRET`,
+the bot token or the supported Telegram commands change.
+
 Only Web receives a public domain. Worker and Poller need outbound network access but no public
 domain. The Poller still needs Redis while deliveries remain asynchronous, because it dispatches
 durable delivery rows to the Celery worker after polling.
