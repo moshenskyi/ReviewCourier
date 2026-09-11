@@ -23,6 +23,7 @@ FROM python:3.13-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     PATH=/opt/venv/bin:$PATH \
     REVIEWCOURIER_ENV=production
 
@@ -32,7 +33,10 @@ RUN groupadd --system reviewcourier \
 
 COPY --from=builder /wheels /wheels
 RUN python -m pip install --no-cache-dir /wheels/* \
-    && rm -r /wheels
+    && python -m playwright install --with-deps chromium \
+    && chmod -R a+rX /opt/playwright \
+    && rm -r /wheels \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY --chown=reviewcourier:reviewcourier alembic.ini wsgi.py ./

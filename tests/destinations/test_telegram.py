@@ -18,6 +18,7 @@ from app.destinations.domain import DeliveryStatus, TelegramConnectResult
 from app.destinations.errors import (
     DestinationNeedsAttentionError,
     DestinationRateLimitedError,
+    PermanentDestinationError,
 )
 from app.destinations.models import AppDestinationRule, Delivery, Destination, TelegramConnectCode
 from app.destinations.repository import DeliveryRepository
@@ -34,6 +35,8 @@ from app.destinations.telegram import TelegramClient, set_telegram_client
 from app.extensions import db, get_db_session
 from app.providers.domain import ProviderType
 from app.providers.service import connect_google_play, credential_cipher_from_config
+from app.rendering.domain import ReviewCardData
+from app.rendering.review_card import set_review_card_renderer
 from app.tasks.delivery import deliver_telegram
 from app.workspaces.models import Workspace
 
@@ -161,7 +164,18 @@ def test_delivery_claim_sends_test_and_records_provider_message_id(
 
         assert message is not None
         assert message.chat_id == "-1001234567890"
-        assert "test notification" in message.text
+        assert message.review_card is not None
+        assert message.review_card.is_test
+        assert message.text == (
+            "New Google Play review\n"
+            "Example App\n"
+            "★★★★★ · Alex Morgan\n"
+            "2.4.1 · en-US\n\n"
+            "Really useful update\n\n"
+            "The latest version feels faster, and notifications make it much easier "
+            "to keep up with feedback.\n\n"
+            "Test notification from ReviewCourier — no real review was used."
+        )
         assert record_delivery_success(
             get_db_session(),
             claim.delivery_id,
@@ -176,6 +190,19 @@ def test_delivery_claim_sends_test_and_records_provider_message_id(
 
 
 def test_delivery_task_calls_telegram_and_completes_claim(app: Flask, signup: Signup) -> None:
+    requested_paths: list[str] = []
+
+    class StubRenderer:
+        def render_png(self, card: ReviewCardData) -> bytes:
+            assert card.is_test
+            return b"\x89PNG\r\n\x1a\nrendered-card"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_paths.append(request.url.path)
+        assert request.headers["content-type"].startswith("multipart/form-data; boundary=")
+        assert b"reviewcourier-test.png" in request.content
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 88}})
+
     with app.app_context():
         workspace = _verified_workspace(app, signup)
         issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
@@ -188,14 +215,11 @@ def test_delivery_task_calls_telegram_and_completes_claim(app: Flask, signup: Si
             "unused",
             httpx.Client(
                 base_url="https://api.telegram.test",
-                transport=httpx.MockTransport(
-                    lambda _request: httpx.Response(
-                        200, json={"ok": True, "result": {"message_id": 88}}
-                    )
-                ),
+                transport=httpx.MockTransport(handler),
             ),
         )
         set_telegram_client(app, client)
+        set_review_card_renderer(app, StubRenderer())
 
         result = cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token))
 
@@ -204,6 +228,7 @@ def test_delivery_task_calls_telegram_and_completes_claim(app: Flask, signup: Si
         assert delivery is not None
         assert delivery.status == DeliveryStatus.DELIVERED.value
         assert delivery.provider_message_id == "88"
+        assert requested_paths == ["/sendPhoto"]
 
 
 def test_disconnect_wipes_config_and_cancels_pending_delivery(app: Flask, signup: Signup) -> None:
@@ -334,6 +359,23 @@ def test_telegram_client_sends_plain_text_without_parse_mode() -> None:
     assert captured["text"] == "<b>@everyone</b>"
     assert "parse_mode" not in captured
     assert captured["link_preview_options"] == {"is_disabled": True}
+
+
+def test_telegram_client_rejects_invalid_photo_without_request() -> None:
+    client = TelegramClient(
+        "unused",
+        httpx.Client(
+            base_url="https://api.telegram.test",
+            transport=httpx.MockTransport(
+                lambda _request: pytest.fail("Invalid photos must not be uploaded.")
+            ),
+        ),
+    )
+
+    with pytest.raises(PermanentDestinationError) as caught:
+        client.send_photo("123", b"not-a-png", "Test")
+
+    assert caught.value.code == "telegram_invalid_photo"
 
 
 def test_telegram_client_configures_webhook_and_command_menu() -> None:

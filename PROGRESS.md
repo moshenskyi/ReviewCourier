@@ -166,6 +166,8 @@ changes remain uncommitted in the working tree for user review.
   image build, Compose validation and reversible `0005_cron_polling` migration on PostgreSQL 17.
 - [x] Destination names on the Destinations and Deliveries screens include accessible,
   provider-specific icons, with variants ready for Telegram, Slack, Discord, email and webhooks.
+- [x] Telegram test deliveries use the production review-message formatter with realistic,
+  clearly labeled sample review content instead of a generic connection sentence.
 
 ### In progress
 
@@ -294,6 +296,16 @@ Local verification limitations:
 ## Session log
 
 ### 2026-09-11
+
+- Removed the temporary authenticated browser-preview route after visual verification; review-card
+  validation now uses staging Telegram deliveries. The worker continues to embed the trusted static
+  stylesheet when rendering screenshots.
+
+- Reworked Telegram test deliveries to look like real review notifications while retaining a
+  clear test-data footer, and shared the formatter with production review deliveries. Added the
+  Playwright/Jinja review-card renderer and multipart Telegram photo upload with text fallback.
+  Verified Ruff, strict Pyright, all 62 tests, the production image build and a real 1200×630
+  Chromium PNG render.
 
 - Added a shared destination identity treatment so provider icons disambiguate destinations with
   identical names in connection cards and delivery history. Normalized the supplied Telegram,
