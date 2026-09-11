@@ -37,15 +37,21 @@ def test_factory_rejects_invalid_telegram_webhook_secret() -> None:
         create_app("test", {"TELEGRAM_WEBHOOK_SECRET": "spaces are not allowed"})
 
 
-def test_production_requires_explicit_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("profile", ["production", "staging"])
+def test_deployed_profiles_require_explicit_secrets(
+    monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
     for variable in ("DATABASE_URL", "REDIS_URL", "SECRET_KEY"):
         monkeypatch.delenv(variable, raising=False)
 
     with pytest.raises(RuntimeError, match="DATABASE_URL, REDIS_URL, SECRET_KEY"):
-        create_app("production")
+        create_app(profile)
 
 
-def test_production_enables_secure_browser_controls(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("profile", ["production", "staging"])
+def test_deployed_profiles_enable_secure_browser_controls(
+    monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
     values = {
         "DATABASE_URL": "postgresql+psycopg://app:password@database/app",
         "REDIS_URL": "redis://cache:6379/0",
@@ -63,8 +69,10 @@ def test_production_enables_secure_browser_controls(monkeypatch: pytest.MonkeyPa
     for name, value in values.items():
         monkeypatch.setenv(name, value)
 
-    app = create_app("production")
+    app = create_app(profile)
 
+    assert app.config["ENVIRONMENT"] == profile
+    assert app.config["DEPLOYED_ENVIRONMENT"] is True
     assert app.config["SESSION_COOKIE_SECURE"] is True
     assert app.config["REMEMBER_COOKIE_SECURE"] is True
     assert app.config["EXPOSE_VERIFICATION_CODE"] is False
