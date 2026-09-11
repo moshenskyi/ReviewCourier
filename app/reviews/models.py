@@ -110,3 +110,23 @@ class NotificationEvent(db.Model):
     deliveries: Mapped[list["Delivery"]] = relationship(
         back_populates="event", cascade="all, delete-orphan"
     )
+
+
+class PollingExecution(db.Model):
+    __tablename__ = "polling_executions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'completed', 'failed')",
+            name="ck_polling_executions_status",
+        ),
+        Index("ix_polling_executions_started", "started_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    apps_processed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reviews_discovered: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_message: Mapped[str | None] = mapped_column(String(500))

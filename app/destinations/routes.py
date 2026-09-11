@@ -158,7 +158,7 @@ def _kick_delivery_scheduler() -> None:
 
         cast(Any, schedule_due_deliveries).apply_async()
     except Exception:
-        # The durable queued row will be recovered by Celery Beat after a broker outage.
+        # The durable queued row remains recoverable by the next poller run or manual action.
         return
 
 

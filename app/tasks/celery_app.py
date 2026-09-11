@@ -14,7 +14,7 @@ def create_celery_app(app: Flask | None = None) -> Celery:
     flask_app = app or create_app()
     celery = Celery(
         flask_app.import_name,
-        include=["app.tasks.system", "app.tasks.email", "app.tasks.polling", "app.tasks.delivery"],
+        include=["app.tasks.system", "app.tasks.email", "app.tasks.delivery"],
     )
     celery.config_from_object(flask_app.config["CELERY"])
     celery.set_default()

@@ -1,10 +1,12 @@
 # pyright: reportUnknownMemberType=false, reportUntypedFunctionDecorator=false
 
+from contextlib import suppress
 from datetime import timedelta
 from random import SystemRandom
 from typing import Any, cast
 from uuid import UUID
 
+from celery import Task
 from flask import current_app
 from sqlalchemy.orm import Session
 
@@ -49,11 +51,20 @@ def schedule_due_deliveries() -> int:
             repository.release_claim(claim.delivery_id, claim.lease_token)
         else:
             dispatched += 1
+    if dispatched == _SCHEDULER_BATCH_SIZE:
+        # Rows remain durable and can be recovered by the next scheduler kick.
+        with suppress(Exception):
+            cast(Any, schedule_due_deliveries).apply_async()
     return dispatched
 
 
-@celery_app.task(name="app.tasks.delivery.deliver_telegram", ignore_result=True)
-def deliver_telegram(delivery_id_value: str, lease_token_value: str) -> dict[str, str]:
+@celery_app.task(
+    bind=True,
+    name="app.tasks.delivery.deliver_telegram",
+    max_retries=_MAX_ATTEMPTS - 1,
+    ignore_result=True,
+)
+def deliver_telegram(task: Task, delivery_id_value: str, lease_token_value: str) -> dict[str, str]:
     delivery_id = UUID(delivery_id_value)
     lease_token = UUID(lease_token_value)
     session = get_db_session()
@@ -81,7 +92,9 @@ def deliver_telegram(delivery_id_value: str, lease_token_value: str) -> dict[str
         record_delivery_failure(
             session, delivery_id, lease_token, error, now=now, retry_in=retry_in
         )
-        return {"status": "retrying" if retry_in is not None else "failed"}
+        if retry_in is None:
+            return {"status": "failed"}
+        raise task.retry(exc=error, countdown=retry_in.total_seconds()) from error
     record_delivery_success(
         session,
         delivery_id,

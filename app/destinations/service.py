@@ -290,18 +290,19 @@ def record_delivery_failure(
         return False
     delivery.error_code = error.code[:64]
     delivery.error_message = "Telegram delivery failed. Check the bot's access to this chat."
-    delivery.lease_token = None
-    delivery.lease_expires_at = None
     destination = delivery.destination
     destination.last_error_at = now
     destination.last_error_code = delivery.error_code
     destination.last_error_message = delivery.error_message
     if retry_in is None:
         delivery.status = DeliveryStatus.FAILED.value
+        delivery.lease_token = None
+        delivery.lease_expires_at = None
         destination.status = DestinationStatus.NEEDS_ATTENTION.value
     else:
         delivery.status = DeliveryStatus.RETRYING.value
         delivery.available_at = now + retry_in
+        delivery.lease_expires_at = delivery.available_at + timedelta(minutes=5)
         destination.status = DestinationStatus.RETRYING.value
     session.commit()
     return True

@@ -28,6 +28,8 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         if selected_profile == "local" and not secret_key:
             secret_key = "local-development-only-change-me"
 
+    database_url = _normalize_database_url(database_url)
+
     if selected_profile == "production":
         missing = [
             name
@@ -65,16 +67,6 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         "timezone": "UTC",
         "enable_utc": True,
         "worker_prefetch_multiplier": 1,
-        "beat_schedule": {
-            "poll-due-apps-every-minute": {
-                "task": "app.tasks.polling.schedule_due_apps",
-                "schedule": 60.0,
-            },
-            "deliver-due-notifications-every-minute": {
-                "task": "app.tasks.delivery.schedule_due_deliveries",
-                "schedule": 60.0,
-            },
-        },
     }
     if selected_profile == "test":
         celery_config.update(task_always_eager=True, task_eager_propagates=True)
@@ -143,3 +135,11 @@ def validate_telegram_config(config: Mapping[str, Any]) -> None:
         or re.fullmatch(r"[A-Za-z0-9_-]{1,256}", webhook_secret) is None
     ):
         raise RuntimeError("TELEGRAM_WEBHOOK_SECRET is invalid.")
+
+
+def _normalize_database_url(database_url: str) -> str:
+    """Select the installed Psycopg 3 driver for hosting-provider PostgreSQL URLs."""
+    for scheme in ("postgres://", "postgresql://"):
+        if database_url.startswith(scheme):
+            return "postgresql+psycopg://" + database_url.removeprefix(scheme)
+    return database_url

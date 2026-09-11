@@ -9,6 +9,7 @@ from app.admin.routes import admin
 from app.apps.routes import apps
 from app.auth.login import init_login_manager
 from app.auth.routes import auth
+from app.commands import init_commands
 from app.config import load_config, validate_telegram_config
 from app.dashboard.routes import dashboard
 from app.destinations import models as destination_models
@@ -45,6 +46,7 @@ def create_app(
     limiter.init_app(app)
     init_login_manager()
     init_google_oauth(app)
+    init_commands(app)
     app.register_blueprint(main)
     app.register_blueprint(auth)
     app.register_blueprint(dashboard)
