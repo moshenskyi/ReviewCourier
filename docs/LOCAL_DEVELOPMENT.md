@@ -56,7 +56,7 @@ remain available during rotation; new writes use `CREDENTIAL_ENCRYPTION_ACTIVE_V
 Follow application logs with:
 
 ```bash
-docker compose logs --follow web worker beat
+docker compose logs --follow web worker
 ```
 
 Stop the stack while retaining database and Redis volumes:

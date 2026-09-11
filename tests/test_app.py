@@ -17,6 +17,16 @@ def test_unknown_profile_is_rejected() -> None:
         create_app("preview")
 
 
+def test_hosting_postgres_url_uses_psycopg_driver(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:password@db.internal:5432/reviews")
+
+    app = create_app("local")
+
+    assert app.config["SQLALCHEMY_DATABASE_URI"] == (
+        "postgresql+psycopg://user:password@db.internal:5432/reviews"
+    )
+
+
 def test_factory_rejects_invalid_credential_encryption_key() -> None:
     with pytest.raises(CredentialEncryptionError):
         create_app("test", {"CREDENTIAL_ENCRYPTION_KEYS": "1:dG9vLXNob3J0"})

@@ -10,10 +10,9 @@ Last updated: **2026-09-11**
 **Phase:** Implementation  
 **Current milestone:** Milestone 4 — First destination complete
 
-**Code status:** Telegram is implemented as the first destination, completing the coded
-end-to-end path from a persisted Google Play review event to a durable delivery attempt and
-Telegram message. The Milestone 2, 3 and 4 changes remain uncommitted in the working tree for
-user review.
+**Code status:** Telegram completes the coded end-to-end path, and production polling has been
+migrated from Celery Beat to a finite Railway cron command. The Milestone 2–4 and cron-migration
+changes remain uncommitted in the working tree for user review.
 
 ### Completed
 
@@ -32,7 +31,7 @@ user review.
 - [x] Production configuration requires explicit database, Redis and application secrets.
 - [x] SQLAlchemy 2.x and a PostgreSQL-backed Alembic environment.
 - [x] Redis client extension and Celery application with Flask application context.
-- [x] Celery worker and Celery Beat process roles.
+- [x] Celery worker process role (the initial Beat role was later removed for Railway cron).
 - [x] Dependency-free `/health/live` and PostgreSQL/Redis-backed `/health/ready` endpoints.
 - [x] Default browser security headers and sanitized readiness failure responses.
 - [x] Python 3.13 project metadata plus fully pinned runtime/development lock files.
@@ -92,7 +91,7 @@ user review.
 - [x] Fixed manual Google OAuth's Compose 502: web and worker have explicit outbound networking
   while PostgreSQL/Redis remain private, and transient Google discovery failures return a
   sanitized dashboard error. Live outbound HTTPS to Google's discovery endpoint was verified.
-- [x] Minute-based Celery Beat due-app scheduler with PostgreSQL `FOR UPDATE SKIP LOCKED` claims,
+- [x] Initial minute-based Celery Beat due-app scheduler with PostgreSQL `FOR UPDATE SKIP LOCKED` claims,
   random durable lease tokens and expiry-based crash recovery.
 - [x] Broker dispatch failures release claims immediately; stale/redelivered task leases perform
   no provider request.
@@ -137,13 +136,26 @@ user review.
   durable queued/retrying/sending/delivered/failed/filtered states and lease-based crash recovery.
 - [x] Telegram `sendMessage` adapter with explicit timeouts, stable error mapping, rate-limit
   retry handling, plain-text injection safety, bounded text and disabled link previews.
-- [x] Asynchronous connect confirmation and send-test actions, Celery Beat delivery scheduling,
+- [x] Asynchronous connect confirmation and send-test actions, durable delivery scheduling,
   retry/backoff, destination health transitions and sanitized persisted failures.
 - [x] Tenant-scoped Destinations and Deliveries dashboard screens plus real overview metrics.
 - [x] Reversible `0004_telegram_destination` migration verified through upgrade, downgrade to
   `0003_polling` and re-upgrade against PostgreSQL 17.
 - [x] Milestone 4 quality/security gates pass: Ruff, strict Pyright, 44 tests, pip-audit and npm
   audit; the production image builds successfully.
+- [x] Finite `flask --app wsgi:app poll-reviews` command processes every due app synchronously,
+  isolates per-app failures, dispatches durable deliveries and exits with a non-zero status for
+  unexpected job failures.
+- [x] PostgreSQL advisory locking prevents overlapping cron/manual polling runs, while existing
+  app leases and unique review/event/delivery constraints preserve per-item idempotency.
+- [x] Durable `polling_executions` history records start/finish timestamps, apps processed,
+  new/edited reviews discovered, failures and sanitized job-level failure state.
+- [x] Celery Beat and its polling task were removed; transient Telegram deliveries now use
+  Celery-native delayed retries while retaining their durable delivery lease.
+- [x] Railway deployment documentation defines separate web/worker/poller services and the
+  initial `0 17 * * *` UTC schedule; plain Railway PostgreSQL URLs are normalized to Psycopg 3.
+- [x] Cron migration quality gates pass: Ruff, strict Pyright, 49 tests, production Python 3.13
+  image build, Compose validation and reversible `0005_cron_polling` migration on PostgreSQL 17.
 
 ### In progress
 
@@ -158,12 +170,14 @@ user review.
 
 ## Next actions
 
-1. Configure the platform Telegram bot and register the production webhook with its secret token.
-2. Complete the live acceptance path against a real Google Play app and Telegram chat when both
+1. Create the Railway web, worker and poller services described in `docs/RAILWAY.md`, apply
+   migration `0005_cron_polling`, and set the poller cron schedule to `0 17 * * *` UTC.
+2. Configure the platform Telegram bot and register the production webhook with its secret token.
+3. Complete the live acceptance path against a real Google Play app and Telegram chat when both
    provider credentials are available.
-3. Begin Milestone 5 with Slack OAuth, then verified email and the signed generic webhook with
+4. Begin Milestone 5 with Slack OAuth, then verified email and the signed generic webhook with
    SSRF controls.
-4. Add user-editable rating/edit delivery rules when the delivery-settings UI is scheduled.
+5. Add user-editable rating/edit delivery rules when the delivery-settings UI is scheduled.
 
 ## Known assumptions / unresolved decisions
 
@@ -216,9 +230,8 @@ user review.
   are retained as observation/debug metadata but do not alone create edit events.
 - Validated Google review payloads are retained in JSONB for debugging and future delivery
   snapshots; retention/deletion policy remains a Milestone 9 production-hardening task.
-- Transient provider errors use at most four in-task retries with exponential backoff/jitter.
-  Exhaustion returns the app to its normal persisted schedule in `retrying` health rather than
-  creating an unbounded retry loop.
+- Cron polling records transient provider errors per app, releases the claim and returns the app
+  to its normal persisted schedule in `retrying` health so unrelated apps continue immediately.
 - Telegram connect codes contain 144 random bits, expire after 15 minutes, work once and are
   persisted only as HMAC-SHA-256 digests keyed by the application secret.
 - Telegram webhooks require the configured Bot API secret header and persist update IDs for replay
@@ -226,9 +239,9 @@ user review.
 - Destination configuration uses the existing versioned credential encryption keys with
   destination/workspace/type associated data. Disconnect wipes ciphertext and prevents pending
   messages from being sent to a later reconnection.
-- Delivery rows are created in the same transaction as review-event persistence. Beat claims them
-  with five-minute leases; transient Telegram failures retry up to four attempts with jitter or
-  provider `retry_after` guidance.
+- Delivery rows are created in the same transaction as review-event persistence. Web actions and
+  the cron poller dispatch them with five-minute leases; transient Telegram failures retry up to
+  four attempts through Celery with jitter or provider `retry_after` guidance.
 - Telegram `sendMessage` has no caller-provided idempotency key. A crash after provider acceptance
   but before the success commit can therefore duplicate a message; durable leases prevent
   concurrent attempts and bound this provider limitation.
@@ -269,6 +282,14 @@ Local verification limitations:
 ## Session log
 
 ### 2026-09-11
+
+- Replaced Celery Beat with a finite Railway cron poller, PostgreSQL overlap protection, durable
+  execution history and migration `0005_cron_polling`.
+- Preserved asynchronous delivery retries through Celery-native delayed retries and removed the
+  now-unused Celery polling task and Compose Beat service.
+- Added Railway service/schedule documentation and Railway PostgreSQL URL normalization.
+- Verified Ruff, strict Pyright, 49 tests, Compose validation, the Python 3.13 production image,
+  reversible PostgreSQL 17 migration lifecycle and an empty finite poller execution.
 
 - Selected Telegram as the first destination and implemented connect, send-test, real-review
   delivery and tenant-scoped delivery history.
