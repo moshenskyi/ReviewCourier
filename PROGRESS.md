@@ -154,6 +154,11 @@ changes remain uncommitted in the working tree for user review.
   Celery-native delayed retries while retaining their durable delivery lease.
 - [x] Railway deployment documentation defines separate web/worker/poller services and the
   initial `0 17 * * *` UTC schedule; plain Railway PostgreSQL URLs are normalized to Psycopg 3.
+- [x] Idempotent `flask --app wsgi:app telegram configure` deployment command registers the
+  Telegram webhook, authenticated secret, allowed updates and `/connect` command menu without
+  printing credentials; missing or invalid connect codes now receive actionable bot guidance.
+- [x] Telegram bot-configuration changes pass all 54 tests, Ruff formatting/lint and strict
+  Pyright on the documented Python 3.13 runtime.
 - [x] The shared production image binds Gunicorn and its live healthcheck to Railway's runtime
   `PORT`, with port 8000 as the local fallback; Railway runtime environment values override the
   image default, and staging receives the same security controls as production.
@@ -175,7 +180,8 @@ changes remain uncommitted in the working tree for user review.
 
 1. Create the Railway web, worker and poller services described in `docs/RAILWAY.md`, apply
    migration `0005_cron_polling`, and set the poller cron schedule to `0 17 * * *` UTC.
-2. Configure the platform Telegram bot and register the production webhook with its secret token.
+2. Run `flask --app wsgi:app telegram configure` in each deployed Web environment and complete
+   the live private-chat/group connection acceptance test.
 3. Complete the live acceptance path against a real Google Play app and Telegram chat when both
    provider credentials are available.
 4. Begin Milestone 5 with Slack OAuth, then verified email and the signed generic webhook with
@@ -238,7 +244,8 @@ changes remain uncommitted in the working tree for user review.
 - Telegram connect codes contain 144 random bits, expire after 15 minutes, work once and are
   persisted only as HMAC-SHA-256 digests keyed by the application secret.
 - Telegram webhooks require the configured Bot API secret header and persist update IDs for replay
-  protection. Incoming commands are limited to `/connect CODE` and deep-linked `/start CODE`.
+  protection. Incoming commands are limited to `/connect CODE` and deep-linked `/start CODE`;
+  missing or invalid codes receive sanitized guidance through Telegram's webhook response.
 - Destination configuration uses the existing versioned credential encryption keys with
   destination/workspace/type associated data. Disconnect wipes ciphertext and prevents pending
   messages from being sent to a later reconnection.

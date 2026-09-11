@@ -248,6 +248,36 @@ def test_authenticated_webhook_consumes_code_once(
         assert db.session.scalar(db.select(db.func.count(Delivery.id))) == 1
 
 
+def test_webhook_guides_connect_command_without_a_code(app: Flask, client: FlaskClient) -> None:
+    app.config["TELEGRAM_WEBHOOK_SECRET"] = "expected-secret"
+    payload = {
+        "update_id": 902,
+        "message": {
+            "message_id": 11,
+            "text": "/connect",
+            "chat": {"id": 123456789, "type": "private", "first_name": "Owner"},
+        },
+    }
+
+    response = client.post(
+        "/webhooks/telegram",
+        json=payload,
+        headers={"X-Telegram-Bot-Api-Secret-Token": "expected-secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.json == {
+        "method": "sendMessage",
+        "chat_id": 123456789,
+        "text": (
+            "Generate a new one-time code in ReviewCourier under "
+            "Dashboard → Destinations, then send /connect CODE. "
+            "Codes expire after 15 minutes and work once."
+        ),
+        "link_preview_options": {"is_disabled": True},
+    }
+
+
 def test_telegram_client_sends_plain_text_without_parse_mode() -> None:
     captured: dict[str, object] = {}
 
@@ -266,6 +296,70 @@ def test_telegram_client_sends_plain_text_without_parse_mode() -> None:
     assert captured["text"] == "<b>@everyone</b>"
     assert "parse_mode" not in captured
     assert captured["link_preview_options"] == {"is_disabled": True}
+
+
+def test_telegram_client_configures_webhook_and_command_menu() -> None:
+    captured: list[tuple[str, dict[str, object]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append((request.url.path, cast(dict[str, object], json.loads(request.content))))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    client = TelegramClient(
+        "unused",
+        httpx.Client(base_url="https://api.telegram.test", transport=httpx.MockTransport(handler)),
+    )
+
+    client.configure_bot("https://reviews.example.com/webhooks/telegram", "webhook-secret")
+
+    assert captured == [
+        (
+            "/setWebhook",
+            {
+                "url": "https://reviews.example.com/webhooks/telegram",
+                "secret_token": "webhook-secret",
+                "allowed_updates": ["message", "channel_post"],
+            },
+        ),
+        (
+            "/setMyCommands",
+            {
+                "commands": [
+                    {
+                        "command": "connect",
+                        "description": "Connect this chat using a one-time dashboard code",
+                    }
+                ]
+            },
+        ),
+    ]
+
+
+def test_telegram_configure_cli_registers_webhook_and_menu(app: Flask) -> None:
+    captured: list[tuple[str, dict[str, object]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append((request.url.path, cast(dict[str, object], json.loads(request.content))))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    app.config["PUBLIC_BASE_URL"] = "https://reviews.example.com"
+    app.config["TELEGRAM_BOT_TOKEN"] = "123456:test-token"
+    app.config["TELEGRAM_WEBHOOK_SECRET"] = "webhook-secret"
+    set_telegram_client(
+        app,
+        TelegramClient(
+            "unused",
+            httpx.Client(
+                base_url="https://api.telegram.test", transport=httpx.MockTransport(handler)
+            ),
+        ),
+    )
+
+    result = app.test_cli_runner().invoke(args=["telegram", "configure"])
+
+    assert result.exit_code == 0
+    assert result.output == "Telegram webhook and command menu configured.\n"
+    assert [path for path, _payload in captured] == ["/setWebhook", "/setMyCommands"]
 
 
 def test_telegram_client_maps_rate_limit_and_access_errors() -> None:
