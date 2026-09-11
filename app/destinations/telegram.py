@@ -20,6 +20,7 @@ from app.destinations.schemas import (
 )
 
 _CLIENT_KEY = "reviewcourier.telegram_client"
+_MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
 
 class TelegramClient:
@@ -43,6 +44,29 @@ class TelegramClient:
                 timeout=httpx.Timeout(10.0, connect=3.0),
             ) as client:
                 response = client.post("/sendMessage", json=payload)
+                return self._parse_response(response)
+        except (httpx.TimeoutException, httpx.NetworkError) as error:
+            raise TransientDestinationError(
+                "Telegram is temporarily unreachable.", code="telegram_unreachable"
+            ) from error
+
+    def send_photo(self, chat_id: str, photo: bytes, caption: str) -> DeliveryResult:
+        if not photo.startswith(b"\x89PNG\r\n\x1a\n") or len(photo) > _MAX_PHOTO_BYTES:
+            raise PermanentDestinationError(
+                "The generated review card is invalid.", code="telegram_invalid_photo"
+            )
+        data = {"chat_id": chat_id, "caption": caption[:1024]}
+        files = {"photo": ("reviewcourier-test.png", photo, "image/png")}
+        try:
+            if self._client is not None:
+                response = self._client.post("/sendPhoto", data=data, files=files)
+                return self._parse_response(response)
+            token = quote(self._bot_token, safe=":")
+            with httpx.Client(
+                base_url=f"https://api.telegram.org/bot{token}",
+                timeout=httpx.Timeout(20.0, connect=3.0),
+            ) as client:
+                response = client.post("/sendPhoto", data=data, files=files)
                 return self._parse_response(response)
         except (httpx.TimeoutException, httpx.NetworkError) as error:
             raise TransientDestinationError(

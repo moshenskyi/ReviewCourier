@@ -27,6 +27,7 @@ from app.destinations.service import (
 from app.destinations.telegram import get_telegram_client
 from app.extensions import get_db_session
 from app.providers.service import credential_cipher_from_config
+from app.rendering.review_card import ReviewCardRenderError, get_review_card_renderer
 from app.security.credentials import CredentialEncryptionError
 from app.tasks.celery_app import celery_app
 
@@ -79,7 +80,23 @@ def deliver_telegram(task: Task, delivery_id_value: str, lease_token_value: str)
         )
         if message is None:
             return {"status": "stale"}
-        result = get_telegram_client(current_app).send_message(message.chat_id, message.text)
+        telegram = get_telegram_client(current_app)
+        if message.review_card is None:
+            result = telegram.send_message(message.chat_id, message.text)
+        else:
+            try:
+                photo = get_review_card_renderer(current_app).render_png(message.review_card)
+            except ReviewCardRenderError:
+                current_app.logger.warning(
+                    "Review card rendering failed; falling back to text delivery."
+                )
+                result = telegram.send_message(message.chat_id, message.text)
+            else:
+                result = telegram.send_photo(
+                    message.chat_id,
+                    photo,
+                    "ReviewCourier test preview · Sample review data",
+                )
     except CredentialEncryptionError:
         error = PermanentDestinationError(
             "Stored Telegram configuration could not be read.",

@@ -24,6 +24,7 @@ from app.destinations.errors import DestinationError
 from app.destinations.models import AppDestinationRule, Delivery, Destination, TelegramConnectCode
 from app.destinations.repository import DeliveryRepository, DestinationRepository
 from app.destinations.schemas import TelegramChat, TelegramDestinationConfig, TelegramUpdate
+from app.rendering.domain import ReviewCardData
 from app.reviews.models import NotificationEvent
 from app.security.credentials import CredentialCipher, CredentialEncryptionError
 
@@ -243,12 +244,21 @@ def prepare_claimed_delivery(
         return None
     destination = delivery.destination
     config = decrypt_telegram_config(destination, cipher)
-    text = _test_message() if delivery.event is None else _review_message(delivery.event)
+    if delivery.event is None:
+        text = _test_message()
+        review_card = build_test_review_card()
+    else:
+        text = _review_message(delivery.event)
+        review_card = None
     delivery.status = DeliveryStatus.SENDING.value
     delivery.attempt_count += 1
     delivery.last_attempt_at = now
     session.commit()
-    return TelegramMessage(chat_id=config.chat_id, text=text)
+    return TelegramMessage(
+        chat_id=config.chat_id,
+        text=text,
+        review_card=review_card,
+    )
 
 
 def record_delivery_success(
@@ -422,21 +432,61 @@ def _rule_matches(rule: AppDestinationRule, event: NotificationEvent) -> bool:
 
 
 def _test_message() -> str:
-    return (
-        "ReviewCourier test notification\n\n"
-        "Telegram is connected. New and edited Google Play reviews will appear here."
+    sample: Mapping[str, object] = {
+        "rating": 5,
+        "author_name": "Alex Morgan",
+        "title": "Really useful update",
+        "body": (
+            "The latest version feels faster, and notifications make it much easier "
+            "to keep up with feedback."
+        ),
+        "app_version_name": "2.4.1",
+        "locale": "en-US",
+    }
+    return _format_review_message(
+        app_name="Example App",
+        event_type="review.created",
+        payload=sample,
+        footer="Test notification from ReviewCourier — no real review was used.",
+    )
+
+
+def build_test_review_card() -> ReviewCardData:
+    return ReviewCardData(
+        app_name="Example App",
+        title="Really useful update",
+        body=(
+            "The latest version feels faster, and notifications make it much easier "
+            "to keep up with feedback."
+        ),
+        rating=5,
+        author_name="Alex Morgan",
+        app_version_name="2.4.1",
+        locale="en-US",
+        review_date="September 11, 2026",
+        is_test=True,
     )
 
 
 def _review_message(event: NotificationEvent) -> str:
-    payload = cast(Mapping[str, object], event.payload)
-    app_name = event.app.display_name
+    return _format_review_message(
+        app_name=event.app.display_name,
+        event_type=event.event_type,
+        payload=cast(Mapping[str, object], event.payload),
+    )
+
+
+def _format_review_message(
+    *,
+    app_name: str,
+    event_type: str,
+    payload: Mapping[str, object],
+    footer: str | None = None,
+) -> str:
     rating_value = payload.get("rating")
     rating = rating_value if isinstance(rating_value, int) else 0
     heading = (
-        "Edited Google Play review"
-        if event.event_type == "review.updated"
-        else "New Google Play review"
+        "Edited Google Play review" if event_type == "review.updated" else "New Google Play review"
     )
     author = _clean_text(payload.get("author_name"), fallback="Anonymous reviewer", limit=200)
     title = _clean_text(payload.get("title"), fallback="", limit=300)
@@ -455,6 +505,8 @@ def _review_message(event: NotificationEvent) -> str:
     if title:
         lines.extend(("", title))
     lines.extend(("", body))
+    if footer:
+        lines.extend(("", footer))
     return "\n".join(lines)[:_MAX_TELEGRAM_TEXT]
 
 

@@ -219,6 +219,10 @@ that unavoidable window.
 Messages use plain Bot API text without `parse_mode`, so review text cannot inject Telegram
 Markdown or HTML. Link previews are disabled and text is bounded to Telegram's message limit.
 
+Manual test deliveries render a clearly labeled 1200×630 sample review card from a safe DTO and
+Jinja template in the Celery worker, then upload the PNG through Telegram `sendPhoto`. If Chromium
+rendering fails, delivery falls back to the equivalent plain-text sample.
+
 ## Email
 
 1. User enters destination email.
