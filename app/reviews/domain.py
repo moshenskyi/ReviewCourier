@@ -32,3 +32,4 @@ class ReviewUpsertResult:
     created: int = 0
     updated: int = 0
     unchanged: int = 0
+    event_ids: tuple[UUID, ...] = ()

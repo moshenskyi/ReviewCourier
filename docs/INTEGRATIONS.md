@@ -44,21 +44,24 @@ review list is still valid proof of access.
 
 There is no review webhook assumed for MVP; reviews are polled.
 
-Scheduler:
+Cron polling:
 
 ```text
-every minute
+hosting-provider cron starts a finite process
 → find apps where next_poll_at <= now
 → claim rows with `FOR UPDATE SKIP LOCKED`
 → persist a random lease token and 15-minute expiry
-→ enqueue one poll task per app
+→ poll each claimed app while isolating per-app failures
 → on success, clear the lease and set next_poll_at to frequency + jitter
+→ dispatch durable deliveries to Celery
+→ record execution counters and exit
 ```
 
-Do not poll all customers at midnight.
+The initial Railway schedule is `0 17 * * *` UTC and can be changed without application changes.
+The cron process holds a PostgreSQL advisory lock for its complete execution.
 
-A broker dispatch failure releases its claim immediately. A worker accepts only its matching,
-unexpired lease token; stale/redelivered tasks do no provider work. Abandoned claims become due
+A cron process accepts only its matching, unexpired lease token; stale claims do no provider work.
+Abandoned claims become due
 again after expiry. Provider calls happen without holding a database transaction open.
 
 ### Review dedupe
@@ -99,10 +102,10 @@ invalid/revoked OAuth
 persistent app access error
 ```
 
-Polling retries transient failures up to four times with exponential backoff and jitter. During
-retry the durable lease is extended and health is `retrying`; exhaustion releases the lease and
-schedules the next normal poll. Invalid authorization/permission and permanent response failures
-clear the lease and move health to `needs_attention` with a sanitized stored message.
+The finite poller records a transient failure, releases the app lease, and schedules the next
+normal poll. Invalid authorization/permission and permanent response failures clear the lease and
+move health to `needs_attention` with a sanitized stored message. Transient destination delivery
+failures continue to use Celery retries with exponential backoff and jitter.
 
 ## Slack
 
@@ -166,6 +169,40 @@ UX:
 For Telegram channels, document required bot admin permission to post.
 
 Do not ask customers for their own Telegram bot tokens.
+
+Implemented configuration:
+
+```text
+TELEGRAM_BOT_TOKEN
+TELEGRAM_BOT_USERNAME
+TELEGRAM_WEBHOOK_SECRET
+```
+
+In production, register exactly this HTTPS webhook URL with Telegram:
+
+```text
+{PUBLIC_BASE_URL}/webhooks/telegram
+```
+
+Pass `TELEGRAM_WEBHOOK_SECRET` as Bot API `setWebhook.secret_token` and subscribe to `message`
+and `channel_post` updates. The application rejects requests without the matching
+`X-Telegram-Bot-Api-Secret-Token` header. The secret must use only `A-Z`, `a-z`, `0-9`, `_` and
+`-`, matching Telegram's Bot API restriction.
+
+Connection codes are URL-safe, single-use, expire after 15 minutes and are stored only as keyed
+SHA-256 digests. Telegram update IDs are persisted for replay protection. Chat identifiers are
+stored inside the same versioned AES-GCM envelope used for other provider credentials and are
+bound to destination/workspace/type through authenticated associated data.
+
+Review and test messages are queued in PostgreSQL before dispatch. Web actions and the daily
+poller dispatch queued deliveries, while transient delivery retries use Celery's retry mechanism
+with the same durable lease. Telegram does not offer an application-supplied
+idempotency key for `sendMessage`, so a worker crash after Telegram accepts a message but before
+the database commit can still produce a duplicate; leases prevent concurrent sends and minimize
+that unavoidable window.
+
+Messages use plain Bot API text without `parse_mode`, so review text cannot inject Telegram
+Markdown or HTML. Link previews are disabled and text is bounded to Telegram's message limit.
 
 ## Email
 

@@ -11,6 +11,7 @@ from app.apps.forms import PACKAGE_PATTERN
 from app.apps.models import MobileApp
 from app.apps.repository import AppRepository
 from app.clock import utc_now
+from app.destinations.service import enable_default_rules_for_app
 from app.providers.domain import ConnectionStatus, ProviderType
 from app.providers.errors import ConnectionNeedsAttentionError, PermanentProviderError
 from app.providers.google_play.schemas import OAuthCredential
@@ -84,6 +85,7 @@ def verify_and_add_google_play_app(
     connection.status = ConnectionStatus.CONNECTED.value
     connection.last_error_code = None
     connection.last_error_message = None
+    enable_default_rules_for_app(session, mobile_app)
     try:
         repository.commit()
     except IntegrityError as error:

@@ -7,7 +7,7 @@
 ```text
 web
 worker
-beat
+poller (finite cron execution)
 ```
 
 PostgreSQL is the source of truth.
@@ -22,11 +22,9 @@ Flask web app
   ├── Google OAuth / Slack OAuth
   └── Billing provider
 
-Celery Beat
+Railway cron (configurable UTC schedule)
   ↓
-Redis
-  ↓
-Polling workers
+Standalone poller + PostgreSQL advisory lock
   ↓
 Google Play API
   ↓
