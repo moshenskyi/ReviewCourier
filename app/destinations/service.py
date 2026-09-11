@@ -70,10 +70,15 @@ def connect_telegram_from_update(
         return TelegramConnectResult.DUPLICATE
 
     message = update.incoming_message
-    code = _connect_code_from_text(message.text if message is not None else None)
-    if message is None or code is None:
+    is_connect_command, code = _connect_command_from_text(
+        message.text if message is not None else None
+    )
+    if message is None or not is_connect_command:
         repository.commit()
         return TelegramConnectResult.IGNORED
+    if code is None:
+        repository.commit()
+        return TelegramConnectResult.INVALID_CODE
 
     challenge = repository.get_connect_code_by_hash(
         _connect_code_hash(signing_secret, code), for_update=True
@@ -386,19 +391,21 @@ def _connect_code_hash(secret: str, code: str) -> str:
     return hmac.new(secret.encode(), code.encode(), hashlib.sha256).hexdigest()
 
 
-def _connect_code_from_text(text: str | None) -> str | None:
+def _connect_command_from_text(text: str | None) -> tuple[bool, str | None]:
     if text is None:
-        return None
+        return False, None
     parts = text.strip().split()
-    if len(parts) != 2:
-        return None
     command = parts[0].split("@", 1)[0].casefold()
+    if command not in {"/connect", "/start"}:
+        return False, None
+    if len(parts) != 2:
+        return True, None
     code = parts[1]
-    if command not in {"/connect", "/start"} or not 16 <= len(code) <= 64:
-        return None
+    if not 16 <= len(code) <= 64:
+        return True, None
     if not all(character.isalnum() or character in "-_" for character in code):
-        return None
-    return code
+        return True, None
+    return True, code
 
 
 def _chat_label(chat: TelegramChat) -> str:
