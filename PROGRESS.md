@@ -164,6 +164,8 @@ changes remain uncommitted in the working tree for user review.
   image default, and staging receives the same security controls as production.
 - [x] Cron migration quality gates pass: Ruff, strict Pyright, 49 tests, production Python 3.13
   image build, Compose validation and reversible `0005_cron_polling` migration on PostgreSQL 17.
+- [x] Destination names on the Destinations and Deliveries screens include accessible,
+  provider-specific icons, with variants ready for Telegram, Slack, Discord, email and webhooks.
 
 ### In progress
 
@@ -292,6 +294,11 @@ Local verification limitations:
 ## Session log
 
 ### 2026-09-11
+
+- Added a shared destination identity treatment so provider icons disambiguate destinations with
+  identical names in connection cards and delivery history. Normalized the supplied Telegram,
+  Slack, Discord, email and webhook artwork to consistent 24px SVG assets and optical sizing.
+  Verified the CSS build, Ruff, strict Pyright and all 60 tests.
 
 - Replaced Celery Beat with a finite Railway cron poller, PostgreSQL overlap protection, durable
   execution history and migration `0005_cron_polling`.

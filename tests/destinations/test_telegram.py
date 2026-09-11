@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from flask import Flask
+from flask import Flask, render_template_string
 from flask.testing import FlaskClient
 from pytest import MonkeyPatch
 from werkzeug.test import TestResponse
@@ -38,6 +38,18 @@ from app.tasks.delivery import deliver_telegram
 from app.workspaces.models import Workspace
 
 Signup = Callable[..., TestResponse]
+
+
+@pytest.mark.parametrize("provider", ["telegram", "slack", "discord", "email", "webhook"])
+def test_destination_icon_assets_are_mapped(app: Flask, provider: str) -> None:
+    with app.test_request_context():
+        rendered = render_template_string(
+            "{% from 'destinations/_icons.html' import destination_icon %}"
+            "{{ destination_icon(provider) }}",
+            provider=provider,
+        )
+
+    assert f'/static/images/destinations/{provider}.svg"' in rendered
 
 
 def _verified_workspace(app: Flask, signup: Signup) -> Workspace:
@@ -246,6 +258,32 @@ def test_authenticated_webhook_consumes_code_once(
     with app.app_context():
         assert db.session.scalar(db.select(db.func.count(Destination.id))) == 1
         assert db.session.scalar(db.select(db.func.count(Delivery.id))) == 1
+
+
+def test_destination_pages_identify_provider_with_icon(
+    app: Flask, client: FlaskClient, signup: Signup
+) -> None:
+    with app.app_context():
+        workspace = _verified_workspace(app, signup)
+        issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
+        connect_telegram_from_update(
+            get_db_session(),
+            _update(issue.code),
+            "secret",
+            credential_cipher_from_config(app.config),
+        )
+
+    destinations_page = client.get("/dashboard/destinations")
+    deliveries_page = client.get("/dashboard/deliveries")
+
+    assert destinations_page.status_code == 200
+    assert deliveries_page.status_code == 200
+    assert 'src="/static/images/destinations/telegram.svg" alt="Telegram"' in (
+        destinations_page.text
+    )
+    assert 'src="/static/images/destinations/telegram.svg" alt="Telegram"' in (deliveries_page.text)
+    assert "App Team" in destinations_page.text
+    assert "App Team" in deliveries_page.text
 
 
 def test_webhook_guides_connect_command_without_a_code(app: Flask, client: FlaskClient) -> None:
