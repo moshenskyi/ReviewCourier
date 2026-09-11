@@ -1,0 +1,297 @@
+import json
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+from uuid import uuid4
+
+import httpx
+import pytest
+from flask import Flask
+from flask.testing import FlaskClient
+from pytest import MonkeyPatch
+from werkzeug.test import TestResponse
+
+from app.apps.domain import AppStatus
+from app.apps.models import MobileApp
+from app.auth.models import User
+from app.destinations.domain import DeliveryStatus, TelegramConnectResult
+from app.destinations.errors import (
+    DestinationNeedsAttentionError,
+    DestinationRateLimitedError,
+)
+from app.destinations.models import AppDestinationRule, Delivery, Destination, TelegramConnectCode
+from app.destinations.repository import DeliveryRepository
+from app.destinations.schemas import TelegramUpdate
+from app.destinations.service import (
+    connect_telegram_from_update,
+    decrypt_telegram_config,
+    disconnect_telegram,
+    issue_telegram_connect_code,
+    prepare_claimed_delivery,
+    record_delivery_success,
+)
+from app.destinations.telegram import TelegramClient, set_telegram_client
+from app.extensions import db, get_db_session
+from app.providers.domain import ProviderType
+from app.providers.service import connect_google_play, credential_cipher_from_config
+from app.tasks.delivery import deliver_telegram
+from app.workspaces.models import Workspace
+
+Signup = Callable[..., TestResponse]
+
+
+def _verified_workspace(app: Flask, signup: Signup) -> Workspace:
+    signup()
+    user = db.session.scalar(db.select(User))
+    workspace = db.session.scalar(db.select(Workspace))
+    assert user is not None and workspace is not None
+    user.email_verified_at = datetime.now(UTC)
+    db.session.commit()
+    return workspace
+
+
+def _add_app(app: Flask, workspace: Workspace) -> MobileApp:
+    connection = connect_google_play(
+        get_db_session(),
+        workspace.id,
+        {
+            "access_token": "access-secret",
+            "refresh_token": "refresh-secret",
+            "expires_at": 4_000_000_000,
+            "scope": "openid email https://www.googleapis.com/auth/androidpublisher",
+            "userinfo": {
+                "sub": "account-123",
+                "email": "owner@example.com",
+                "email_verified": True,
+            },
+        },
+        credential_cipher_from_config(app.config),
+    )
+    mobile_app = MobileApp()
+    mobile_app.id = uuid4()
+    mobile_app.workspace_id = workspace.id
+    mobile_app.provider_connection_id = connection.id
+    mobile_app.provider = ProviderType.GOOGLE_PLAY.value
+    mobile_app.package_name = "com.example.telegram"
+    mobile_app.display_name = "Telegram Test App"
+    mobile_app.status = AppStatus.CONNECTED.value
+    db.session.add(mobile_app)
+    db.session.commit()
+    return mobile_app
+
+
+def _update(code: str, update_id: int = 100) -> TelegramUpdate:
+    return TelegramUpdate.model_validate(
+        {
+            "update_id": update_id,
+            "message": {
+                "message_id": 10,
+                "text": f"/connect {code}",
+                "chat": {"id": -1001234567890, "type": "supergroup", "title": "App Team"},
+            },
+        }
+    )
+
+
+def test_connect_code_binds_encrypted_chat_and_creates_default_rule(
+    app: Flask, signup: Signup
+) -> None:
+    with app.app_context():
+        workspace = _verified_workspace(app, signup)
+        mobile_app = _add_app(app, workspace)
+        issue = issue_telegram_connect_code(get_db_session(), workspace.id, "signing-secret")
+        cipher = credential_cipher_from_config(app.config)
+
+        result = connect_telegram_from_update(
+            get_db_session(), _update(issue.code), "signing-secret", cipher
+        )
+
+        assert result == TelegramConnectResult.CONNECTED
+        destination = db.session.scalar(db.select(Destination))
+        assert destination is not None
+        assert destination.label == "App Team"
+        assert destination.encrypted_config is not None
+        assert b"-1001234567890" not in destination.encrypted_config
+        assert decrypt_telegram_config(destination, cipher).chat_id == "-1001234567890"
+        assert db.session.scalar(db.select(TelegramConnectCode)) is None
+        rule = db.session.scalar(db.select(AppDestinationRule))
+        assert rule is not None
+        assert rule.app_id == mobile_app.id
+        assert rule.enabled is True
+        delivery = db.session.scalar(db.select(Delivery))
+        assert delivery is not None
+        assert delivery.event_id is None
+        assert delivery.status == DeliveryStatus.QUEUED.value
+        assert (
+            connect_telegram_from_update(
+                get_db_session(), _update(issue.code), "signing-secret", cipher
+            )
+            == TelegramConnectResult.DUPLICATE
+        )
+
+
+def test_delivery_claim_sends_test_and_records_provider_message_id(
+    app: Flask, signup: Signup
+) -> None:
+    with app.app_context():
+        workspace = _verified_workspace(app, signup)
+        issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
+        cipher = credential_cipher_from_config(app.config)
+        connect_telegram_from_update(get_db_session(), _update(issue.code), "secret", cipher)
+        now = datetime.now(UTC)
+        claim = DeliveryRepository(get_db_session()).claim_due(
+            now, limit=10, lease_duration=timedelta(minutes=5)
+        )[0]
+
+        message = prepare_claimed_delivery(
+            get_db_session(), claim.delivery_id, claim.lease_token, cipher, now=now
+        )
+
+        assert message is not None
+        assert message.chat_id == "-1001234567890"
+        assert "test notification" in message.text
+        assert record_delivery_success(
+            get_db_session(),
+            claim.delivery_id,
+            claim.lease_token,
+            "42",
+            now=now,
+        )
+        delivery = db.session.get(Delivery, claim.delivery_id)
+        assert delivery is not None
+        assert delivery.status == DeliveryStatus.DELIVERED.value
+        assert delivery.provider_message_id == "42"
+
+
+def test_delivery_task_calls_telegram_and_completes_claim(app: Flask, signup: Signup) -> None:
+    with app.app_context():
+        workspace = _verified_workspace(app, signup)
+        issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
+        cipher = credential_cipher_from_config(app.config)
+        connect_telegram_from_update(get_db_session(), _update(issue.code), "secret", cipher)
+        claim = DeliveryRepository(get_db_session()).claim_due(
+            datetime.now(UTC), limit=1, lease_duration=timedelta(minutes=5)
+        )[0]
+        client = TelegramClient(
+            "unused",
+            httpx.Client(
+                base_url="https://api.telegram.test",
+                transport=httpx.MockTransport(
+                    lambda _request: httpx.Response(
+                        200, json={"ok": True, "result": {"message_id": 88}}
+                    )
+                ),
+            ),
+        )
+        set_telegram_client(app, client)
+
+        result = cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token))
+
+        assert result == {"status": "delivered"}
+        delivery = db.session.get(Delivery, claim.delivery_id)
+        assert delivery is not None
+        assert delivery.status == DeliveryStatus.DELIVERED.value
+        assert delivery.provider_message_id == "88"
+
+
+def test_disconnect_wipes_config_and_cancels_pending_delivery(app: Flask, signup: Signup) -> None:
+    with app.app_context():
+        workspace = _verified_workspace(app, signup)
+        issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
+        cipher = credential_cipher_from_config(app.config)
+        connect_telegram_from_update(get_db_session(), _update(issue.code), "secret", cipher)
+
+        assert disconnect_telegram(get_db_session(), workspace.id)
+
+        destination = db.session.scalar(db.select(Destination))
+        delivery = db.session.scalar(db.select(Delivery))
+        assert destination is not None and delivery is not None
+        assert destination.status == "disconnected"
+        assert destination.encrypted_config is None
+        assert delivery.status == DeliveryStatus.FAILED.value
+        assert delivery.error_code == "destination_disconnected"
+
+
+def test_webhook_requires_secret_and_rejects_malformed_update(
+    app: Flask, client: FlaskClient
+) -> None:
+    app.config["TELEGRAM_WEBHOOK_SECRET"] = "expected-secret"
+    assert client.post("/webhooks/telegram", json={"update_id": 1}).status_code == 403
+    response = client.post(
+        "/webhooks/telegram",
+        json={"unexpected": True},
+        headers={"X-Telegram-Bot-Api-Secret-Token": "expected-secret"},
+    )
+    assert response.status_code == 400
+
+
+def test_authenticated_webhook_consumes_code_once(
+    app: Flask, client: FlaskClient, signup: Signup, monkeypatch: MonkeyPatch
+) -> None:
+    app.config["TELEGRAM_BOT_TOKEN"] = "123456:test-token"
+    app.config["TELEGRAM_BOT_USERNAME"] = "reviewcourier_test_bot"
+    app.config["TELEGRAM_WEBHOOK_SECRET"] = "expected-secret"
+    with app.app_context():
+        workspace = _verified_workspace(app, signup)
+        issue = issue_telegram_connect_code(get_db_session(), workspace.id, "test-only-secret-key")
+
+    from app.tasks import delivery as delivery_tasks
+
+    monkeypatch.setattr(delivery_tasks.schedule_due_deliveries, "apply_async", lambda: None)
+    payload = _update(issue.code, update_id=901).model_dump(mode="json")
+    headers = {"X-Telegram-Bot-Api-Secret-Token": "expected-secret"}
+
+    assert client.post("/webhooks/telegram", json=payload, headers=headers).status_code == 204
+    assert client.post("/webhooks/telegram", json=payload, headers=headers).status_code == 204
+    with app.app_context():
+        assert db.session.scalar(db.select(db.func.count(Destination.id))) == 1
+        assert db.session.scalar(db.select(db.func.count(Delivery.id))) == 1
+
+
+def test_telegram_client_sends_plain_text_without_parse_mode() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = cast(dict[str, object], json.loads(request.content))
+        captured.update(payload)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 77}})
+
+    client = TelegramClient(
+        "unused",
+        httpx.Client(base_url="https://api.telegram.test", transport=httpx.MockTransport(handler)),
+    )
+    result = client.send_message("123", "<b>@everyone</b>")
+
+    assert result.provider_message_id == "77"
+    assert captured["text"] == "<b>@everyone</b>"
+    assert "parse_mode" not in captured
+    assert captured["link_preview_options"] == {"is_disabled": True}
+
+
+def test_telegram_client_maps_rate_limit_and_access_errors() -> None:
+    rate_limited = TelegramClient(
+        "unused",
+        httpx.Client(
+            base_url="https://api.telegram.test",
+            transport=httpx.MockTransport(
+                lambda _request: httpx.Response(
+                    429,
+                    json={"ok": False, "parameters": {"retry_after": 12}},
+                )
+            ),
+        ),
+    )
+    with pytest.raises(DestinationRateLimitedError) as caught:
+        rate_limited.send_message("123", "test")
+    assert caught.value.retry_after_seconds == 12
+
+    denied = TelegramClient(
+        "unused",
+        httpx.Client(
+            base_url="https://api.telegram.test",
+            transport=httpx.MockTransport(lambda _request: httpx.Response(403)),
+        ),
+    )
+    with pytest.raises(DestinationNeedsAttentionError) as caught:
+        denied.send_message("123", "test")
+    assert caught.value.code == "telegram_access_denied"

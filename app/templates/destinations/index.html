@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "dashboard/_shell.html" import shell %}
+{% block title %}Destinations — ReviewCourier{% endblock %}
+{% block body %}
+  {% call shell(workspace, logout_form) %}
+    <p class="text-sm text-violet-300">Destinations</p>
+    <h1 class="mt-2 text-3xl font-semibold tracking-tight">Send reviews to Telegram</h1>
+    <p class="mt-2 max-w-2xl text-slate-400">Connect a private chat, group, supergroup or channel to receive new and edited Google Play reviews.</p>
+
+    {% if telegram %}
+      <section class="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p class="text-sm text-slate-400">Telegram</p>
+            <h2 class="mt-1 text-lg font-semibold">{{ telegram.label }}</h2>
+            <p class="mt-2 text-sm {{ 'text-emerald-300' if telegram.status == 'connected' else 'text-amber-300' }}">{{ {'connected': 'Connected', 'retrying': 'Transient failure · Retrying', 'needs_attention': 'Needs attention'}[telegram.status] }}</p>
+          </div>
+          <div class="flex gap-2">
+            <form method="post" action="{{ url_for('destinations.test_telegram') }}">{{ form.hidden_tag() }}<button type="submit" class="rounded-xl border border-slate-700 px-4 py-2 text-sm hover:border-violet-400">Send test</button></form>
+            <form method="post" action="{{ url_for('destinations.disconnect') }}">{{ form.hidden_tag() }}<button type="submit" class="rounded-xl border border-slate-700 px-4 py-2 text-sm hover:border-red-400 hover:text-red-300">Disconnect</button></form>
+          </div>
+        </div>
+        {% if telegram.last_error_message %}<p class="mt-4 rounded-xl bg-amber-950/50 p-3 text-sm text-amber-200">{{ telegram.last_error_message }}</p>{% endif %}
+      </section>
+    {% else %}
+      <section class="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+        <h2 class="text-lg font-semibold">Connect Telegram</h2>
+        <ol class="mt-4 space-y-2 text-sm text-slate-300">
+          <li>1. Generate a one-time connection code.</li>
+          <li>2. Open the ReviewCourier bot or add it to a group.</li>
+          <li>3. Send <code class="rounded bg-slate-800 px-1.5 py-0.5">/connect CODE</code> in that chat.</li>
+        </ol>
+        {% if connect_issue %}
+          <div class="mt-5 rounded-xl border border-violet-400/40 bg-violet-950/30 p-5">
+            <p class="text-sm text-slate-300">This code expires at {{ connect_issue.expires_at.strftime('%H:%M UTC') }} and works once.</p>
+            <p class="mt-3 break-all font-mono text-xl font-semibold text-violet-200">{{ connect_issue.code }}</p>
+            <div class="mt-4 flex flex-wrap gap-3">
+              <a class="rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold hover:bg-violet-400" href="https://t.me/{{ telegram_username }}?start={{ connect_issue.code }}" rel="noreferrer">Open private chat</a>
+              <a class="rounded-xl border border-slate-700 px-4 py-2 text-sm hover:border-violet-400" href="https://t.me/{{ telegram_username }}?startgroup={{ connect_issue.code }}" rel="noreferrer">Add to group</a>
+            </div>
+          </div>
+        {% else %}
+          <form method="post" action="{{ url_for('destinations.create_telegram_connect_code') }}" class="mt-5">
+            {{ form.hidden_tag() }}
+            <button type="submit" class="rounded-xl bg-violet-500 px-5 py-3 text-sm font-semibold hover:bg-violet-400" {% if not telegram_configured %}disabled{% endif %}>Generate connection code</button>
+          </form>
+          {% if not telegram_configured %}<p class="mt-3 text-sm text-amber-300">Telegram is not configured in this environment.</p>{% endif %}
+        {% endif %}
+        <p class="mt-5 text-xs text-slate-500">For a channel, add the bot as an administrator with permission to post, then publish <code>/connect CODE</code> in the channel.</p>
+      </section>
+    {% endif %}
+
+    <section class="mt-8 rounded-2xl border border-dashed border-slate-700 p-6">
+      <h2 class="font-semibold">More destinations</h2>
+      <p class="mt-2 text-sm text-slate-400">Slack, Discord, email and signed webhooks arrive in the next milestone.</p>
+    </section>
+  {% endcall %}
+{% endblock %}

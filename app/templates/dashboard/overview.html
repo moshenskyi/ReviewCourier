@@ -12,10 +12,29 @@
         </section>
       {% endfor %}
     </div>
-    <section class="mt-8 rounded-2xl border border-dashed border-slate-700 p-8 text-center">
-      <h2 class="text-lg font-semibold">No apps connected yet</h2>
-      <p class="mt-2 text-slate-400">Connect your first Google Play app to start receiving reviews.</p>
-      <a href="{{ url_for('apps.index') }}" class="mt-5 inline-block rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-400">Connect Google Play</a>
-    </section>
+    {% if connected_apps %}
+      <section class="mt-8">
+        <div class="flex items-center justify-between gap-4">
+          <h2 class="text-lg font-semibold">Connected apps</h2>
+          <a href="{{ url_for('apps.index') }}" class="text-sm font-medium text-violet-300 hover:text-violet-200">Manage apps</a>
+        </div>
+        <div class="mt-4 grid gap-4 lg:grid-cols-2">
+          {% for mobile_app in connected_apps %}
+            <article class="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+              <h3 class="font-semibold">{{ mobile_app.display_name }}</h3>
+              <p class="mt-1 font-mono text-sm text-slate-400">{{ mobile_app.package_name }}</p>
+              <p class="mt-4 text-sm {{ 'text-emerald-300' if mobile_app.status == 'connected' else 'text-amber-300' }}">Google Play · {{ {'connected': 'Connected', 'retrying': 'Retrying', 'needs_attention': 'Needs attention'}[mobile_app.status] }}</p>
+              {% if mobile_app.last_polled_at %}<p class="mt-2 text-xs text-slate-500">Last checked {{ mobile_app.last_polled_at.strftime('%Y-%m-%d %H:%M UTC') }}</p>{% endif %}
+            </article>
+          {% endfor %}
+        </div>
+      </section>
+    {% else %}
+      <section class="mt-8 rounded-2xl border border-dashed border-slate-700 p-8 text-center">
+        <h2 class="text-lg font-semibold">No apps connected yet</h2>
+        <p class="mt-2 text-slate-400">Connect your first Google Play app to start receiving reviews.</p>
+        <a href="{{ url_for('apps.index') }}" class="mt-5 inline-block rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-400">Connect Google Play</a>
+      </section>
+    {% endif %}
   {% endcall %}
 {% endblock %}

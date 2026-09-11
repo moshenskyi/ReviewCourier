@@ -1,0 +1,54 @@
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from uuid import UUID
+
+
+class DestinationType(StrEnum):
+    TELEGRAM = "telegram"
+
+
+class DestinationStatus(StrEnum):
+    CONNECTED = "connected"
+    RETRYING = "retrying"
+    NEEDS_ATTENTION = "needs_attention"
+    DISCONNECTED = "disconnected"
+
+
+class DeliveryStatus(StrEnum):
+    QUEUED = "queued"
+    SENDING = "sending"
+    RETRYING = "retrying"
+    DELIVERED = "delivered"
+    FAILED = "failed"
+    FILTERED = "filtered"
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectCodeIssue:
+    code: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryClaim:
+    delivery_id: UUID
+    lease_token: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class TelegramMessage:
+    chat_id: str
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryResult:
+    provider_message_id: str
+
+
+class TelegramConnectResult(StrEnum):
+    CONNECTED = "connected"
+    DUPLICATE = "duplicate"
+    INVALID_CODE = "invalid_code"
+    IGNORED = "ignored"

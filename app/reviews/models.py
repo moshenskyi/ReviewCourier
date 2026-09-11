@@ -21,6 +21,7 @@ from app.extensions import db
 
 if TYPE_CHECKING:
     from app.apps.models import MobileApp
+    from app.destinations.models import Delivery
 
 json_type = JSON().with_variant(JSONB(), "postgresql")
 
@@ -106,3 +107,26 @@ class NotificationEvent(db.Model):
 
     app: Mapped["MobileApp"] = relationship(back_populates="notification_events")
     review: Mapped[Review] = relationship(back_populates="notification_events")
+    deliveries: Mapped[list["Delivery"]] = relationship(
+        back_populates="event", cascade="all, delete-orphan"
+    )
+
+
+class PollingExecution(db.Model):
+    __tablename__ = "polling_executions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'completed', 'failed')",
+            name="ck_polling_executions_status",
+        ),
+        Index("ix_polling_executions_started", "started_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    apps_processed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reviews_discovered: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_message: Mapped[str | None] = mapped_column(String(500))
