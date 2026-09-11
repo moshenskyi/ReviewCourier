@@ -1,0 +1,24 @@
+{% macro destination_icon(provider, classes='h-5 w-5') %}
+  {% set provider_name = {
+    'telegram': 'Telegram',
+    'slack': 'Slack',
+    'discord': 'Discord',
+    'email': 'Email',
+    'webhook': 'Webhook'
+  }.get(provider, 'Destination') %}
+  {% set icon_file = {
+    'telegram': 'telegram.svg',
+    'slack': 'slack.svg',
+    'discord': 'discord.svg',
+    'email': 'email.svg',
+    'webhook': 'webhook.svg'
+  }.get(provider, 'destination.svg') %}
+  <img class="{{ classes }} shrink-0" src="{{ url_for('static', filename='images/destinations/' ~ icon_file) }}" alt="{{ provider_name }}">
+{% endmacro %}
+
+{% macro destination_identity(destination, icon_classes='h-5 w-5') %}
+  <span class="flex items-center gap-2">
+    {{ destination_icon(destination.type, icon_classes) }}
+    <span>{{ destination.label }}</span>
+  </span>
+{% endmacro %}

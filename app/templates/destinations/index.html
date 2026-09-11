@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "dashboard/_shell.html" import shell %}
+{% from "destinations/_icons.html" import destination_identity %}
 {% block title %}Destinations — ReviewCourier{% endblock %}
 {% block body %}
   {% call shell(workspace, logout_form) %}
@@ -12,7 +13,7 @@
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p class="text-sm text-slate-400">Telegram</p>
-            <h2 class="mt-1 text-lg font-semibold">{{ telegram.label }}</h2>
+            <h2 class="mt-1 text-lg font-semibold">{{ destination_identity(telegram, 'h-6 w-6') }}</h2>
             <p class="mt-2 text-sm {{ 'text-emerald-300' if telegram.status == 'connected' else 'text-amber-300' }}">{{ {'connected': 'Connected', 'retrying': 'Transient failure · Retrying', 'needs_attention': 'Needs attention'}[telegram.status] }}</p>
           </div>
           <div class="flex gap-2">
