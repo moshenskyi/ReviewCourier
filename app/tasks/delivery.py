@@ -1,0 +1,103 @@
+# pyright: reportUnknownMemberType=false, reportUntypedFunctionDecorator=false
+
+from datetime import timedelta
+from random import SystemRandom
+from typing import Any, cast
+from uuid import UUID
+
+from flask import current_app
+from sqlalchemy.orm import Session
+
+from app.clock import utc_now
+from app.destinations.errors import (
+    DestinationError,
+    DestinationRateLimitedError,
+    PermanentDestinationError,
+    TransientDestinationError,
+)
+from app.destinations.models import Delivery
+from app.destinations.repository import DeliveryRepository
+from app.destinations.service import (
+    prepare_claimed_delivery,
+    record_delivery_failure,
+    record_delivery_success,
+)
+from app.destinations.telegram import get_telegram_client
+from app.extensions import get_db_session
+from app.providers.service import credential_cipher_from_config
+from app.security.credentials import CredentialEncryptionError
+from app.tasks.celery_app import celery_app
+
+_LEASE_DURATION = timedelta(minutes=5)
+_SCHEDULER_BATCH_SIZE = 100
+_MAX_ATTEMPTS = 4
+
+
+@celery_app.task(name="app.tasks.delivery.schedule_due_deliveries", ignore_result=True)
+def schedule_due_deliveries() -> int:
+    repository = DeliveryRepository(get_db_session())
+    claims = repository.claim_due(
+        utc_now(), limit=_SCHEDULER_BATCH_SIZE, lease_duration=_LEASE_DURATION
+    )
+    dispatched = 0
+    for claim in claims:
+        try:
+            cast(Any, deliver_telegram).apply_async(
+                args=(str(claim.delivery_id), str(claim.lease_token))
+            )
+        except Exception:
+            repository.release_claim(claim.delivery_id, claim.lease_token)
+        else:
+            dispatched += 1
+    return dispatched
+
+
+@celery_app.task(name="app.tasks.delivery.deliver_telegram", ignore_result=True)
+def deliver_telegram(delivery_id_value: str, lease_token_value: str) -> dict[str, str]:
+    delivery_id = UUID(delivery_id_value)
+    lease_token = UUID(lease_token_value)
+    session = get_db_session()
+    now = utc_now()
+    try:
+        message = prepare_claimed_delivery(
+            session,
+            delivery_id,
+            lease_token,
+            credential_cipher_from_config(current_app.config),
+            now=now,
+        )
+        if message is None:
+            return {"status": "stale"}
+        result = get_telegram_client(current_app).send_message(message.chat_id, message.text)
+    except CredentialEncryptionError:
+        error = PermanentDestinationError(
+            "Stored Telegram configuration could not be read.",
+            code="credential_decryption_failed",
+        )
+        record_delivery_failure(session, delivery_id, lease_token, error, now=now, retry_in=None)
+        return {"status": "failed"}
+    except DestinationError as error:
+        retry_in = _retry_delay(session, delivery_id, error)
+        record_delivery_failure(
+            session, delivery_id, lease_token, error, now=now, retry_in=retry_in
+        )
+        return {"status": "retrying" if retry_in is not None else "failed"}
+    record_delivery_success(
+        session,
+        delivery_id,
+        lease_token,
+        result.provider_message_id,
+        now=utc_now(),
+    )
+    return {"status": "delivered"}
+
+
+def _retry_delay(session: Session, delivery_id: UUID, error: DestinationError) -> timedelta | None:
+    delivery = session.get(Delivery, delivery_id)
+    attempts = delivery.attempt_count if delivery is not None else _MAX_ATTEMPTS
+    if not isinstance(error, TransientDestinationError) or attempts >= _MAX_ATTEMPTS:
+        return None
+    if isinstance(error, DestinationRateLimitedError) and error.retry_after_seconds is not None:
+        return timedelta(seconds=error.retry_after_seconds)
+    maximum_seconds = min(30 * (2 ** max(attempts - 1, 0)), 10 * 60)
+    return timedelta(seconds=SystemRandom().randint(1, maximum_seconds))

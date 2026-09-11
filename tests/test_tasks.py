@@ -21,3 +21,6 @@ def test_celery_uses_flask_test_configuration(app: Flask) -> None:
     assert beat_schedule["poll-due-apps-every-minute"]["task"] == (
         "app.tasks.polling.schedule_due_apps"
     )
+    assert beat_schedule["deliver-due-notifications-every-minute"]["task"] == (
+        "app.tasks.delivery.schedule_due_deliveries"
+    )

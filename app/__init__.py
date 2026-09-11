@@ -9,8 +9,10 @@ from app.admin.routes import admin
 from app.apps.routes import apps
 from app.auth.login import init_login_manager
 from app.auth.routes import auth
-from app.config import load_config
+from app.config import load_config, validate_telegram_config
 from app.dashboard.routes import dashboard
+from app.destinations import models as destination_models
+from app.destinations.routes import destinations
 from app.extensions import csrf, db, limiter, login_manager, redis_store
 from app.health.routes import health
 from app.main.routes import main
@@ -25,12 +27,14 @@ def create_app(
 ) -> Flask:
     """Create and configure a ReviewCourier Flask application."""
     _ = review_models  # Import registers review tables and ORM relationships with SQLAlchemy.
+    _ = destination_models  # Import registers destination and delivery ORM tables.
     app = Flask(__name__)
     app.config.from_mapping(load_config(profile))
 
     if config_overrides:
         app.config.from_mapping(config_overrides)
 
+    validate_telegram_config(app.config)
     credential_cipher_from_config(app.config)
 
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -44,6 +48,7 @@ def create_app(
     app.register_blueprint(main)
     app.register_blueprint(auth)
     app.register_blueprint(dashboard)
+    app.register_blueprint(destinations)
     app.register_blueprint(apps)
     app.register_blueprint(admin)
     app.register_blueprint(health)
