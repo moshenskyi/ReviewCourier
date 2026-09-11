@@ -72,7 +72,7 @@ def _register_security_headers(app: Flask) -> None:
         response.headers.setdefault(
             "Permissions-Policy", "camera=(), geolocation=(), microphone=()"
         )
-        if app.config["ENVIRONMENT"] == "production":
+        if app.config["DEPLOYED_ENVIRONMENT"]:
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
             )
