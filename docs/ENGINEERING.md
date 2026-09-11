@@ -9,6 +9,7 @@ Suggested dependency direction:
 ```text
 web/routes ─┐
 celery/tasks├──> application/services ───> domain
+cron/CLI ───┤
 adapters ───┘             │
                           └──> repositories/ports
                                   ↑
@@ -71,7 +72,7 @@ Routes must not contain:
 - provider API orchestration;
 - long business workflows;
 - secret handling;
-- Celery polling logic.
+- cron polling orchestration.
 
 ## Service rules
 

@@ -24,7 +24,7 @@ No React SPA for MVP.
 
 - **Celery 5.x**
 - **Redis 7.x**
-- **Celery Beat**
+- Hosting-provider cron invoking the finite `flask --app wsgi:app poll-reviews` command
 
 Redis is not durable business storage.
 
@@ -96,6 +96,6 @@ Candidate providers: Resend/Postmark/SES. Select one at implementation time base
 - Docker
 - Docker Compose
 - Caddy as default TLS reverse proxy
-- Linux VPS for MVP
+- Railway as the initial production target; Linux VPS remains a supported alternative
 
 Do not introduce Kubernetes before measured need.

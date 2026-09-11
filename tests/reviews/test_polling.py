@@ -8,6 +8,9 @@ from werkzeug.test import TestResponse
 from app.apps.domain import AppStatus
 from app.apps.models import MobileApp
 from app.apps.repository import AppRepository
+from app.destinations.models import Delivery
+from app.destinations.schemas import TelegramUpdate
+from app.destinations.service import connect_telegram_from_update, issue_telegram_connect_code
 from app.extensions import db, get_db_session
 from app.providers.domain import ConnectionStatus, ProviderType
 from app.providers.errors import ConnectionNeedsAttentionError, TransientProviderError
@@ -208,6 +211,54 @@ def test_poll_persists_dedupes_and_detects_meaningful_edits(app: Flask, signup: 
         review = session.scalar(db.select(Review).where(Review.external_id == "review-1"))
         assert review is not None
         assert review.body == "Now even better"
+
+
+def test_poll_creates_durable_deliveries_for_connected_telegram(app: Flask, signup: Signup) -> None:
+    with app.app_context():
+        mobile_app = _connected_app(app, signup)
+        workspace = db.session.get(Workspace, mobile_app.workspace_id)
+        assert workspace is not None
+        issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
+        update = TelegramUpdate.model_validate(
+            {
+                "update_id": 800,
+                "message": {
+                    "message_id": 1,
+                    "text": f"/connect {issue.code}",
+                    "chat": {"id": 12345, "type": "private", "first_name": "Owner"},
+                },
+            }
+        )
+        connect_telegram_from_update(
+            get_db_session(),
+            update,
+            "secret",
+            credential_cipher_from_config(app.config),
+        )
+        confirmation = db.session.scalar(db.select(Delivery).where(Delivery.event_id.is_(None)))
+        assert confirmation is not None
+        db.session.delete(confirmation)
+        db.session.commit()
+        now = datetime.now(UTC)
+        claim = AppRepository(get_db_session()).claim_due(
+            now, limit=10, lease_duration=timedelta(minutes=15)
+        )[0]
+
+        result = poll_google_play_app(
+            get_db_session(),
+            mobile_app.id,
+            claim.lease_token,
+            credential_cipher_from_config(app.config),
+            PagedReviewsClient("Title\tDelivered review"),
+            StaticTokenRefresher(),
+            now=now,
+        )
+
+        deliveries = list(db.session.scalars(db.select(Delivery)))
+        assert result.created == 2
+        assert len(deliveries) == 2
+        assert all(delivery.event_id is not None for delivery in deliveries)
+        assert all(delivery.status == "queued" for delivery in deliveries)
 
 
 def test_transient_failure_keeps_claim_for_retry_then_releases_it(

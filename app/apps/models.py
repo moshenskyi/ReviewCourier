@@ -20,6 +20,7 @@ from app.extensions import db
 from app.providers.domain import ProviderType
 
 if TYPE_CHECKING:
+    from app.destinations.models import AppDestinationRule
     from app.providers.models import ProviderConnection
     from app.reviews.models import NotificationEvent, Review
     from app.workspaces.models import Workspace
@@ -78,5 +79,8 @@ class MobileApp(db.Model):
         back_populates="app", cascade="all, delete-orphan"
     )
     notification_events: Mapped[list["NotificationEvent"]] = relationship(
+        back_populates="app", cascade="all, delete-orphan"
+    )
+    destination_rules: Mapped[list["AppDestinationRule"]] = relationship(
         back_populates="app", cascade="all, delete-orphan"
     )

@@ -1,4 +1,6 @@
 import os
+import re
+from collections.abc import Mapping
 from typing import Any
 
 _PROFILES = {"local", "test", "production"}
@@ -26,6 +28,8 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         if selected_profile == "local" and not secret_key:
             secret_key = "local-development-only-change-me"
 
+    database_url = _normalize_database_url(database_url)
+
     if selected_profile == "production":
         missing = [
             name
@@ -39,6 +43,9 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
                 "GOOGLE_PLAY_CLIENT_ID": os.getenv("GOOGLE_PLAY_CLIENT_ID"),
                 "GOOGLE_PLAY_CLIENT_SECRET": os.getenv("GOOGLE_PLAY_CLIENT_SECRET"),
                 "CREDENTIAL_ENCRYPTION_KEYS": os.getenv("CREDENTIAL_ENCRYPTION_KEYS"),
+                "TELEGRAM_BOT_TOKEN": os.getenv("TELEGRAM_BOT_TOKEN"),
+                "TELEGRAM_BOT_USERNAME": os.getenv("TELEGRAM_BOT_USERNAME"),
+                "TELEGRAM_WEBHOOK_SECRET": os.getenv("TELEGRAM_WEBHOOK_SECRET"),
             }.items()
             if not value
         ]
@@ -60,12 +67,6 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         "timezone": "UTC",
         "enable_utc": True,
         "worker_prefetch_multiplier": 1,
-        "beat_schedule": {
-            "poll-due-apps-every-minute": {
-                "task": "app.tasks.polling.schedule_due_apps",
-                "schedule": 60.0,
-            }
-        },
     }
     if selected_profile == "test":
         celery_config.update(task_always_eager=True, task_eager_propagates=True)
@@ -93,6 +94,9 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         "PUBLIC_BASE_URL": os.getenv("PUBLIC_BASE_URL", "http://localhost:8080"),
         "GOOGLE_PLAY_CLIENT_ID": os.getenv("GOOGLE_PLAY_CLIENT_ID", ""),
         "GOOGLE_PLAY_CLIENT_SECRET": os.getenv("GOOGLE_PLAY_CLIENT_SECRET", ""),
+        "TELEGRAM_BOT_TOKEN": os.getenv("TELEGRAM_BOT_TOKEN", ""),
+        "TELEGRAM_BOT_USERNAME": os.getenv("TELEGRAM_BOT_USERNAME", ""),
+        "TELEGRAM_WEBHOOK_SECRET": os.getenv("TELEGRAM_WEBHOOK_SECRET", ""),
         "CREDENTIAL_ENCRYPTION_KEYS": os.getenv(
             "CREDENTIAL_ENCRYPTION_KEYS", _LOCAL_ENCRYPTION_KEYS
         ),
@@ -112,4 +116,30 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
     }
     if not database_url.startswith("sqlite"):
         config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
+    validate_telegram_config(config)
     return config
+
+
+def validate_telegram_config(config: Mapping[str, Any]) -> None:
+    token = config["TELEGRAM_BOT_TOKEN"]
+    username = config["TELEGRAM_BOT_USERNAME"]
+    webhook_secret = config["TELEGRAM_WEBHOOK_SECRET"]
+    if token and (not isinstance(token, str) or len(token) > 256):
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is invalid.")
+    if username and (
+        not isinstance(username, str) or re.fullmatch(r"@?[A-Za-z0-9_]{5,64}", username) is None
+    ):
+        raise RuntimeError("TELEGRAM_BOT_USERNAME is invalid.")
+    if webhook_secret and (
+        not isinstance(webhook_secret, str)
+        or re.fullmatch(r"[A-Za-z0-9_-]{1,256}", webhook_secret) is None
+    ):
+        raise RuntimeError("TELEGRAM_WEBHOOK_SECRET is invalid.")
+
+
+def _normalize_database_url(database_url: str) -> str:
+    """Select the installed Psycopg 3 driver for hosting-provider PostgreSQL URLs."""
+    for scheme in ("postgres://", "postgresql://"):
+        if database_url.startswith(scheme):
+            return "postgresql+psycopg://" + database_url.removeprefix(scheme)
+    return database_url

@@ -3,17 +3,16 @@
 > This is the canonical resume point for a new AI-agent session.
 > Update it at the end of every substantial implementation session.
 
-Last updated: **2026-09-10**
+Last updated: **2026-09-11**
 
 ## Current status
 
 **Phase:** Implementation  
-**Current milestone:** Milestone 3 — Polling complete
+**Current milestone:** Milestone 4 — First destination complete
 
-**Code status:** Durable scheduling, leased/idempotent Google Play polling, review persistence,
-deduplication, meaningful-edit events, retry/backoff and connection-health transitions are
-implemented and verified. The Milestone 2 and 3 changes remain uncommitted in the working tree
-for user review.
+**Code status:** Telegram completes the coded end-to-end path, and production polling has been
+migrated from Celery Beat to a finite Railway cron command. The Milestone 2–4 and cron-migration
+changes remain uncommitted in the working tree for user review.
 
 ### Completed
 
@@ -32,7 +31,7 @@ for user review.
 - [x] Production configuration requires explicit database, Redis and application secrets.
 - [x] SQLAlchemy 2.x and a PostgreSQL-backed Alembic environment.
 - [x] Redis client extension and Celery application with Flask application context.
-- [x] Celery worker and Celery Beat process roles.
+- [x] Celery worker process role (the initial Beat role was later removed for Railway cron).
 - [x] Dependency-free `/health/live` and PostgreSQL/Redis-backed `/health/ready` endpoints.
 - [x] Default browser security headers and sanitized readiness failure responses.
 - [x] Python 3.13 project metadata plus fully pinned runtime/development lock files.
@@ -92,7 +91,7 @@ for user review.
 - [x] Fixed manual Google OAuth's Compose 502: web and worker have explicit outbound networking
   while PostgreSQL/Redis remain private, and transient Google discovery failures return a
   sanitized dashboard error. Live outbound HTTPS to Google's discovery endpoint was verified.
-- [x] Minute-based Celery Beat due-app scheduler with PostgreSQL `FOR UPDATE SKIP LOCKED` claims,
+- [x] Initial minute-based Celery Beat due-app scheduler with PostgreSQL `FOR UPDATE SKIP LOCKED` claims,
   random durable lease tokens and expiry-based crash recovery.
 - [x] Broker dispatch failures release claims immediately; stale/redelivered task leases perform
   no provider request.
@@ -125,14 +124,45 @@ for user review.
   constrained package metadata and Docker Dependabot updates to the 3.13 line.
 - [x] Corrected connected-state UI copy and made the overview render its tenant-scoped connected
   app cards instead of showing an unconditional empty state.
+- [x] One platform-owned Telegram bot with 15-minute, high-entropy, single-use workspace connect
+  codes and private-chat/group deep links.
+- [x] Authenticated Telegram webhook ingestion using the Bot API secret header, Pydantic boundary
+  validation and durable update-ID replay protection.
+- [x] Tenant-scoped Telegram destination connection, reconnect and disconnect flows; encrypted
+  chat configuration is context-bound with AES-GCM and erased on disconnect.
+- [x] Default per-app destination rules for all ratings and new/edited reviews, including rules
+  for apps connected after Telegram.
+- [x] Transactional review-event-to-delivery creation with unique event/destination idempotency,
+  durable queued/retrying/sending/delivered/failed/filtered states and lease-based crash recovery.
+- [x] Telegram `sendMessage` adapter with explicit timeouts, stable error mapping, rate-limit
+  retry handling, plain-text injection safety, bounded text and disabled link previews.
+- [x] Asynchronous connect confirmation and send-test actions, durable delivery scheduling,
+  retry/backoff, destination health transitions and sanitized persisted failures.
+- [x] Tenant-scoped Destinations and Deliveries dashboard screens plus real overview metrics.
+- [x] Reversible `0004_telegram_destination` migration verified through upgrade, downgrade to
+  `0003_polling` and re-upgrade against PostgreSQL 17.
+- [x] Milestone 4 quality/security gates pass: Ruff, strict Pyright, 44 tests, pip-audit and npm
+  audit; the production image builds successfully.
+- [x] Finite `flask --app wsgi:app poll-reviews` command processes every due app synchronously,
+  isolates per-app failures, dispatches durable deliveries and exits with a non-zero status for
+  unexpected job failures.
+- [x] PostgreSQL advisory locking prevents overlapping cron/manual polling runs, while existing
+  app leases and unique review/event/delivery constraints preserve per-item idempotency.
+- [x] Durable `polling_executions` history records start/finish timestamps, apps processed,
+  new/edited reviews discovered, failures and sanitized job-level failure state.
+- [x] Celery Beat and its polling task were removed; transient Telegram deliveries now use
+  Celery-native delayed retries while retaining their durable delivery lease.
+- [x] Railway deployment documentation defines separate web/worker/poller services and the
+  initial `0 17 * * *` UTC schedule; plain Railway PostgreSQL URLs are normalized to Psycopg 3.
+- [x] Cron migration quality gates pass: Ruff, strict Pyright, 49 tests, production Python 3.13
+  image build, Compose validation and reversible `0005_cron_polling` migration on PostgreSQL 17.
 
 ### In progress
 
-- [ ] None. Milestone 4 has not started.
+- [ ] None. Milestone 4 is complete in code.
 
 ### Not started
 
-- [ ] First messenger destination.
 - [ ] Review-card renderer.
 - [ ] Daily digest.
 - [ ] Billing.
@@ -140,18 +170,22 @@ for user review.
 
 ## Next actions
 
-1. Begin Milestone 4 by choosing Discord or Telegram as the first destination.
-2. Add encrypted destination configuration, a tenant-scoped connection flow and send-test action.
-3. Consume durable review notification events idempotently and persist delivery attempts/history.
-4. Complete the first end-to-end value path against a real Google Play app and destination when
-   credentials are available.
+1. Create the Railway web, worker and poller services described in `docs/RAILWAY.md`, apply
+   migration `0005_cron_polling`, and set the poller cron schedule to `0 17 * * *` UTC.
+2. Configure the platform Telegram bot and register the production webhook with its secret token.
+3. Complete the live acceptance path against a real Google Play app and Telegram chat when both
+   provider credentials are available.
+4. Begin Milestone 5 with Slack OAuth, then verified email and the signed generic webhook with
+   SSRF controls.
+5. Add user-editable rating/edit delivery rules when the delivery-settings UI is scheduled.
 
 ## Known assumptions / unresolved decisions
 
 - `ReviewCourier` is a **working name**, not legally cleared and domain availability has not been reserved.
 - Public Google OAuth may require Google verification before broad launch.
 - Billing default is Lemon Squeezy, but legal/payout availability for the final business jurisdiction must be verified before production.
-- First destination implementation should probably be Discord or Telegram because the integration path is small; decide during Milestone 4.
+- Telegram is the first destination and uses one ReviewCourier-owned bot; customers never paste
+  bot tokens.
 - App Store Connect support is explicitly post-MVP.
 - The stale previous checkpoint placed the first `users/workspaces` migration in Milestone 0,
   while `docs/ROADMAP.md` assigns those models to Milestone 1 and the implementation request
@@ -196,13 +230,25 @@ for user review.
   are retained as observation/debug metadata but do not alone create edit events.
 - Validated Google review payloads are retained in JSONB for debugging and future delivery
   snapshots; retention/deletion policy remains a Milestone 9 production-hardening task.
-- Transient provider errors use at most four in-task retries with exponential backoff/jitter.
-  Exhaustion returns the app to its normal persisted schedule in `retrying` health rather than
-  creating an unbounded retry loop.
+- Cron polling records transient provider errors per app, releases the claim and returns the app
+  to its normal persisted schedule in `retrying` health so unrelated apps continue immediately.
+- Telegram connect codes contain 144 random bits, expire after 15 minutes, work once and are
+  persisted only as HMAC-SHA-256 digests keyed by the application secret.
+- Telegram webhooks require the configured Bot API secret header and persist update IDs for replay
+  protection. Incoming commands are limited to `/connect CODE` and deep-linked `/start CODE`.
+- Destination configuration uses the existing versioned credential encryption keys with
+  destination/workspace/type associated data. Disconnect wipes ciphertext and prevents pending
+  messages from being sent to a later reconnection.
+- Delivery rows are created in the same transaction as review-event persistence. Web actions and
+  the cron poller dispatch them with five-minute leases; transient Telegram failures retry up to
+  four attempts through Celery with jitter or provider `retry_after` guidance.
+- Telegram `sendMessage` has no caller-provided idempotency key. A crash after provider acceptance
+  but before the success commit can therefore duplicate a message; durable leases prevent
+  concurrent attempts and bound this provider limitation.
 
 ## Blockers
 
-None for Milestone 3.
+None for the Milestone 4 code path.
 
 Local verification limitations:
 
@@ -221,6 +267,9 @@ Local verification limitations:
 - Polling was verified against controlled paginated Google responses and through the real
   PostgreSQL/Redis/Celery boundaries, but no real review was fetched for the same credential
   limitation.
+- No live Telegram bot token/chat was available, so webhook binding and message delivery were
+  verified with authenticated HTTP fixtures, application/task boundaries and the PostgreSQL
+  migration lifecycle rather than sending a production Telegram message.
 - Recovery inspection found the previous session's final combined verification command had no
   recoverable completion result. Its earlier durable checkpoint reported Ruff and Pyright clean
   with 27 tests passing, but additional tests were added afterward; the full 30-test suite and all other
@@ -231,6 +280,27 @@ Local verification limitations:
   changed.
 
 ## Session log
+
+### 2026-09-11
+
+- Replaced Celery Beat with a finite Railway cron poller, PostgreSQL overlap protection, durable
+  execution history and migration `0005_cron_polling`.
+- Preserved asynchronous delivery retries through Celery-native delayed retries and removed the
+  now-unused Celery polling task and Compose Beat service.
+- Added Railway service/schedule documentation and Railway PostgreSQL URL normalization.
+- Verified Ruff, strict Pyright, 49 tests, Compose validation, the Python 3.13 production image,
+  reversible PostgreSQL 17 migration lifecycle and an empty finite poller execution.
+
+- Selected Telegram as the first destination and implemented connect, send-test, real-review
+  delivery and tenant-scoped delivery history.
+- Added encrypted destination configuration, single-use connect codes, authenticated/replay-safe
+  webhook ingestion, default app rules and disconnect data cleanup.
+- Added durable delivery creation, claims, retries, provider health/error state and a plain-text
+  Telegram adapter behind the destination boundary.
+- Added migration `0004_telegram_destination`, dashboard UI/metrics and focused provider,
+  security, idempotency and end-to-end polling tests.
+- Verified 44 tests, Ruff, strict Pyright, pip-audit, npm audit, production image build and the
+  PostgreSQL migration lifecycle.
 
 ### 2026-09-07
 
