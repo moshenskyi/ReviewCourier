@@ -18,12 +18,13 @@ Recommended starting size because Chromium can spike memory:
 caddy
 web
 worker
-beat
 postgres
 redis
 ```
 
-Same application image may serve `web`, `worker`, and `beat` with different commands.
+The same application image serves `web`, `worker`, and a finite `poller` cron job with different
+commands. There is no always-running scheduler process. See `docs/RAILWAY.md` for the production
+service commands and schedule.
 
 Do not create a separate renderer microservice initially; keep Playwright in the worker image and limit renderer concurrency.
 
@@ -70,7 +71,7 @@ Add S3-compatible object storage only if later features need retained media.
 ```text
 web x1
 worker x1
-beat x1
+poller cron x1 per scheduled execution
 postgres
 redis
 ```
@@ -83,15 +84,13 @@ Likely:
 
 ```text
 web x1–2
-poll worker x1–2
 delivery/render worker x1–2
-beat x1
+poller cron x1 per scheduled execution
 ```
 
 Separate Celery queues when useful:
 
 ```text
-poll
 delivery
 render
 maintenance
@@ -99,11 +98,15 @@ maintenance
 
 Do not run high Chromium concurrency; it is likely the first RAM-heavy component.
 
-## Poll spreading
+## Poll cadence and overlap
 
-Never enqueue every daily app at one timestamp.
+Production initially invokes the poller daily at `0 17 * * *` UTC. The hosting schedule can be
+changed independently to every few hours or hourly; `apps.next_poll_at` and
+`poll_frequency_minutes` continue to decide which apps are actually due.
 
-Use persisted `next_poll_at` + jitter and a scheduler scan.
+The finite poller processes due apps in bounded database-claimed batches and exits. A PostgreSQL
+advisory lock prevents overlapping manual or scheduled executions. Per-app leases and unique
+review/event/delivery constraints preserve idempotency.
 
 ## Observability
 

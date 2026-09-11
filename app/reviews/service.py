@@ -42,7 +42,7 @@ def upsert_review(
         _apply_normalized(review, normalized, content_hash, raw_payload, now)
         repository.add_review(review)
         repository.flush()
-        repository.add_event(
+        event = repository.add_event(
             review,
             ReviewEventType.CREATED.value,
             content_hash,
@@ -50,7 +50,7 @@ def upsert_review(
             event_payload,
             now,
         )
-        return ReviewUpsertResult(created=1)
+        return ReviewUpsertResult(created=1, event_ids=(event.id,))
 
     review.last_seen_at = now
     review.raw_payload = raw_payload
@@ -60,7 +60,7 @@ def upsert_review(
         return ReviewUpsertResult(unchanged=1)
 
     _apply_normalized(review, normalized, content_hash, raw_payload, now)
-    repository.add_event(
+    event = repository.add_event(
         review,
         ReviewEventType.UPDATED.value,
         content_hash,
@@ -68,7 +68,7 @@ def upsert_review(
         event_payload,
         now,
     )
-    return ReviewUpsertResult(updated=1)
+    return ReviewUpsertResult(updated=1, event_ids=(event.id,))
 
 
 def normalized_content_hash(review: NormalizedReview) -> str:

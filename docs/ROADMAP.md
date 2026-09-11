@@ -6,7 +6,7 @@
 - Config profiles.
 - PostgreSQL.
 - SQLAlchemy/Alembic.
-- Redis/Celery/Beat.
+- Redis/Celery worker plus a finite hosting-provider cron poller.
 - Docker Compose.
 - tests/lint/typecheck/security scans.
 - CI.
@@ -29,7 +29,7 @@
 
 ## Milestone 3 — Polling
 
-- due-app scheduler;
+- due-app cron poller;
 - lease/concurrency protection;
 - review persistence;
 - dedupe;

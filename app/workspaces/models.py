@@ -12,6 +12,7 @@ from app.workspaces.domain import WorkspaceRole
 if TYPE_CHECKING:
     from app.apps.models import MobileApp
     from app.auth.models import User
+    from app.destinations.models import Destination
     from app.providers.models import ProviderConnection
 
 
@@ -40,6 +41,9 @@ class Workspace(db.Model):
         back_populates="workspace", cascade="all, delete-orphan"
     )
     apps: Mapped[list["MobileApp"]] = relationship(
+        back_populates="workspace", cascade="all, delete-orphan"
+    )
+    destinations: Mapped[list["Destination"]] = relationship(
         back_populates="workspace", cascade="all, delete-orphan"
     )
 

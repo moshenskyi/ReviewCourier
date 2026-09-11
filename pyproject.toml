@@ -7,7 +7,7 @@ name = "reviewcourier"
 version = "0.1.0"
 description = "Deliver mobile app reviews to the tools teams already use."
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "alembic==1.19.2",
     "argon2-cffi==25.1.0",
@@ -31,7 +31,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "pip-audit==2.9.0",
+    "pip-audit==2.10.1",
     "pyright==1.1.414",
     "pytest==9.1.1",
     "ruff==0.16.6",

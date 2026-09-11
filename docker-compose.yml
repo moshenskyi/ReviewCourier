@@ -63,17 +63,6 @@ services:
       - --concurrency=2
     stop_grace_period: 30s
 
-  beat:
-    <<: *app
-    healthcheck:
-      disable: true
-    command:
-      - celery
-      - --app=app.tasks.celery_app:celery_app
-      - beat
-      - --loglevel=INFO
-      - --schedule=/tmp/celerybeat-schedule
-
   postgres:
     image: postgres:17-alpine
     environment:

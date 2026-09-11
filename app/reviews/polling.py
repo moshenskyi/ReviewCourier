@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.apps.domain import AppStatus
 from app.apps.repository import AppRepository
+from app.destinations.service import create_deliveries_for_events
 from app.providers.domain import ConnectionStatus
 from app.providers.errors import ConnectionNeedsAttentionError, ProviderError
 from app.providers.google_play.mapper import map_review
@@ -95,7 +96,10 @@ def poll_google_play_app(
             created=totals.created + outcome.created,
             updated=totals.updated + outcome.updated,
             unchanged=totals.unchanged + outcome.unchanged,
+            event_ids=totals.event_ids + outcome.event_ids,
         )
+
+    create_deliveries_for_events(session, totals.event_ids, now=now)
 
     mobile_app.last_polled_at = now
     mobile_app.next_poll_at = now + _poll_delay(mobile_app.poll_frequency_minutes)

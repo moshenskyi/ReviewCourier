@@ -17,9 +17,24 @@ def test_unknown_profile_is_rejected() -> None:
         create_app("preview")
 
 
+def test_hosting_postgres_url_uses_psycopg_driver(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:password@db.internal:5432/reviews")
+
+    app = create_app("local")
+
+    assert app.config["SQLALCHEMY_DATABASE_URI"] == (
+        "postgresql+psycopg://user:password@db.internal:5432/reviews"
+    )
+
+
 def test_factory_rejects_invalid_credential_encryption_key() -> None:
     with pytest.raises(CredentialEncryptionError):
         create_app("test", {"CREDENTIAL_ENCRYPTION_KEYS": "1:dG9vLXNob3J0"})
+
+
+def test_factory_rejects_invalid_telegram_webhook_secret() -> None:
+    with pytest.raises(RuntimeError, match="TELEGRAM_WEBHOOK_SECRET"):
+        create_app("test", {"TELEGRAM_WEBHOOK_SECRET": "spaces are not allowed"})
 
 
 def test_production_requires_explicit_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -40,6 +55,9 @@ def test_production_enables_secure_browser_controls(monkeypatch: pytest.MonkeyPa
         "PUBLIC_BASE_URL": "https://reviews.example.com",
         "GOOGLE_PLAY_CLIENT_ID": "google-client-id",
         "GOOGLE_PLAY_CLIENT_SECRET": "google-client-secret",
+        "TELEGRAM_BOT_TOKEN": "123456:test-token",
+        "TELEGRAM_BOT_USERNAME": "reviewcourier_test_bot",
+        "TELEGRAM_WEBHOOK_SECRET": "telegram-webhook-secret",
         "CREDENTIAL_ENCRYPTION_KEYS": ("1:cmV2aWV3Y291cmllci1sb2NhbC1rZXktMzJieXRlcyE="),
     }
     for name, value in values.items():
