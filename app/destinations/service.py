@@ -1,0 +1,465 @@
+import hashlib
+import hmac
+import secrets
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from typing import cast
+from uuid import UUID, uuid4
+
+from pydantic import ValidationError
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.apps.models import MobileApp
+from app.clock import utc_now
+from app.destinations.domain import (
+    ConnectCodeIssue,
+    DeliveryStatus,
+    DestinationStatus,
+    DestinationType,
+    TelegramConnectResult,
+    TelegramMessage,
+)
+from app.destinations.errors import DestinationError
+from app.destinations.models import AppDestinationRule, Delivery, Destination, TelegramConnectCode
+from app.destinations.repository import DeliveryRepository, DestinationRepository
+from app.destinations.schemas import TelegramChat, TelegramDestinationConfig, TelegramUpdate
+from app.reviews.models import NotificationEvent
+from app.security.credentials import CredentialCipher, CredentialEncryptionError
+
+_CONNECT_CODE_LIFETIME = timedelta(minutes=15)
+_MAX_TELEGRAM_TEXT = 4096
+
+
+def issue_telegram_connect_code(
+    session: Session,
+    workspace_id: UUID,
+    signing_secret: str,
+    *,
+    now: datetime | None = None,
+) -> ConnectCodeIssue:
+    issued_at = now or utc_now()
+    code = secrets.token_urlsafe(18)
+    repository = DestinationRepository(session)
+    existing = repository.get_connect_code_for_workspace(workspace_id)
+    if existing is not None:
+        repository.delete(existing)
+        repository.flush()
+    challenge = TelegramConnectCode()
+    challenge.id = uuid4()
+    challenge.workspace_id = workspace_id
+    challenge.code_hash = _connect_code_hash(signing_secret, code)
+    challenge.expires_at = issued_at + _CONNECT_CODE_LIFETIME
+    challenge.created_at = issued_at
+    repository.add(challenge)
+    repository.commit()
+    return ConnectCodeIssue(code=code, expires_at=challenge.expires_at)
+
+
+def connect_telegram_from_update(
+    session: Session,
+    update: TelegramUpdate,
+    signing_secret: str,
+    cipher: CredentialCipher,
+    *,
+    now: datetime | None = None,
+) -> TelegramConnectResult:
+    repository = DestinationRepository(session)
+    if repository.update_seen(update.update_id):
+        session.rollback()
+        return TelegramConnectResult.DUPLICATE
+
+    message = update.incoming_message
+    code = _connect_code_from_text(message.text if message is not None else None)
+    if message is None or code is None:
+        repository.commit()
+        return TelegramConnectResult.IGNORED
+
+    challenge = repository.get_connect_code_by_hash(
+        _connect_code_hash(signing_secret, code), for_update=True
+    )
+    if challenge is None or _as_utc(challenge.expires_at) <= _as_utc(now or utc_now()):
+        if challenge is not None:
+            repository.delete(challenge)
+        repository.commit()
+        return TelegramConnectResult.INVALID_CODE
+
+    destination = repository.get_telegram_for_workspace(challenge.workspace_id)
+    if destination is None:
+        destination = Destination()
+        destination.id = uuid4()
+        destination.workspace_id = challenge.workspace_id
+        destination.type = DestinationType.TELEGRAM.value
+        destination.created_at = now or utc_now()
+        repository.add(destination)
+    destination.label = _chat_label(message.chat)
+    destination.status = DestinationStatus.CONNECTED.value
+    destination.last_error_at = None
+    destination.last_error_code = None
+    destination.last_error_message = None
+    _store_telegram_config(
+        destination,
+        TelegramDestinationConfig(chat_id=str(message.chat.id), chat_type=message.chat.type),
+        cipher,
+    )
+    repository.flush()
+    _enable_default_rules(session, repository, destination)
+    repository.delete(challenge)
+    _create_delivery(repository, destination.id, now=now or utc_now())
+    repository.commit()
+    return TelegramConnectResult.CONNECTED
+
+
+def disconnect_telegram(session: Session, workspace_id: UUID) -> bool:
+    repository = DestinationRepository(session)
+    destination = repository.get_telegram_for_workspace(workspace_id)
+    if destination is None or destination.status == DestinationStatus.DISCONNECTED.value:
+        return False
+    destination.encrypted_config = None
+    destination.config_nonce = None
+    destination.encryption_key_version = None
+    destination.status = DestinationStatus.DISCONNECTED.value
+    destination.last_error_code = None
+    destination.last_error_message = None
+    for rule in destination.app_rules:
+        rule.enabled = False
+    session.execute(
+        update(Delivery)
+        .where(
+            Delivery.destination_id == destination.id,
+            Delivery.status.in_(
+                (
+                    DeliveryStatus.QUEUED.value,
+                    DeliveryStatus.SENDING.value,
+                    DeliveryStatus.RETRYING.value,
+                )
+            ),
+        )
+        .values(
+            status=DeliveryStatus.FAILED.value,
+            lease_token=None,
+            lease_expires_at=None,
+            error_code="destination_disconnected",
+            error_message="Telegram was disconnected before this message was delivered.",
+        ),
+        execution_options={"synchronize_session": False},
+    )
+    repository.commit()
+    return True
+
+
+def queue_test_delivery(
+    session: Session, workspace_id: UUID, *, now: datetime | None = None
+) -> Delivery:
+    repository = DestinationRepository(session)
+    destination = repository.get_telegram_for_workspace(workspace_id)
+    if (
+        destination is None
+        or destination.status == DestinationStatus.DISCONNECTED.value
+        or destination.encrypted_config is None
+    ):
+        raise DestinationError("Connect Telegram before sending a test.")
+    if destination.status == DestinationStatus.NEEDS_ATTENTION.value:
+        destination.status = DestinationStatus.RETRYING.value
+    delivery = _create_delivery(repository, destination.id, now=now or utc_now())
+    repository.commit()
+    return delivery
+
+
+def create_deliveries_for_events(
+    session: Session, event_ids: tuple[UUID, ...], *, now: datetime
+) -> int:
+    if not event_ids:
+        return 0
+    events = list(
+        session.scalars(select(NotificationEvent).where(NotificationEvent.id.in_(event_ids)))
+    )
+    events_by_app: dict[UUID, list[NotificationEvent]] = {}
+    for event in events:
+        events_by_app.setdefault(event.app_id, []).append(event)
+    repository = DestinationRepository(session)
+    delivery_repository = DeliveryRepository(session)
+    created = 0
+    for rule in repository.list_rules_for_apps(tuple(events_by_app)):
+        if rule.destination.status == DestinationStatus.DISCONNECTED.value:
+            continue
+        for event in events_by_app.get(rule.app_id, []):
+            if delivery_repository.get_existing(event.id, rule.destination_id) is not None:
+                continue
+            delivery = Delivery()
+            delivery.id = uuid4()
+            delivery.event_id = event.id
+            delivery.destination_id = rule.destination_id
+            delivery.status = (
+                DeliveryStatus.QUEUED.value
+                if _rule_matches(rule, event)
+                else DeliveryStatus.FILTERED.value
+            )
+            delivery.available_at = now
+            delivery.created_at = now
+            delivery.updated_at = now
+            delivery_repository.add(delivery)
+            created += 1
+    return created
+
+
+def enable_default_rules_for_app(session: Session, mobile_app: MobileApp) -> None:
+    """Attach a newly verified app to existing connected destinations."""
+    repository = DestinationRepository(session)
+    for destination in repository.list_for_workspace(mobile_app.workspace_id):
+        if destination.status == DestinationStatus.DISCONNECTED.value:
+            continue
+        rule = repository.get_rule(mobile_app.id, destination.id)
+        if rule is None:
+            rule = AppDestinationRule()
+            rule.id = uuid4()
+            rule.app_id = mobile_app.id
+            rule.destination_id = destination.id
+            repository.add(rule)
+        rule.enabled = True
+        rule.min_rating = 1
+        rule.max_rating = 5
+        rule.notify_edits = True
+        rule.delivery_mode = "individual"
+
+
+def prepare_claimed_delivery(
+    session: Session,
+    delivery_id: UUID,
+    lease_token: UUID,
+    cipher: CredentialCipher,
+    *,
+    now: datetime,
+) -> TelegramMessage | None:
+    repository = DeliveryRepository(session)
+    delivery = repository.get_claimed(delivery_id, lease_token)
+    if delivery is None:
+        session.rollback()
+        return None
+    destination = delivery.destination
+    config = decrypt_telegram_config(destination, cipher)
+    text = _test_message() if delivery.event is None else _review_message(delivery.event)
+    delivery.status = DeliveryStatus.SENDING.value
+    delivery.attempt_count += 1
+    delivery.last_attempt_at = now
+    session.commit()
+    return TelegramMessage(chat_id=config.chat_id, text=text)
+
+
+def record_delivery_success(
+    session: Session,
+    delivery_id: UUID,
+    lease_token: UUID,
+    provider_message_id: str,
+    *,
+    now: datetime,
+) -> bool:
+    delivery = DeliveryRepository(session).get_claimed(delivery_id, lease_token)
+    if delivery is None:
+        session.rollback()
+        return False
+    delivery.status = DeliveryStatus.DELIVERED.value
+    delivery.provider_message_id = provider_message_id[:255]
+    delivery.error_code = None
+    delivery.error_message = None
+    delivery.lease_token = None
+    delivery.lease_expires_at = None
+    destination = delivery.destination
+    destination.status = DestinationStatus.CONNECTED.value
+    destination.last_success_at = now
+    destination.last_error_at = None
+    destination.last_error_code = None
+    destination.last_error_message = None
+    session.commit()
+    return True
+
+
+def record_delivery_failure(
+    session: Session,
+    delivery_id: UUID,
+    lease_token: UUID,
+    error: DestinationError,
+    *,
+    now: datetime,
+    retry_in: timedelta | None,
+) -> bool:
+    session.rollback()
+    delivery = DeliveryRepository(session).get_claimed(delivery_id, lease_token)
+    if delivery is None:
+        session.rollback()
+        return False
+    delivery.error_code = error.code[:64]
+    delivery.error_message = "Telegram delivery failed. Check the bot's access to this chat."
+    delivery.lease_token = None
+    delivery.lease_expires_at = None
+    destination = delivery.destination
+    destination.last_error_at = now
+    destination.last_error_code = delivery.error_code
+    destination.last_error_message = delivery.error_message
+    if retry_in is None:
+        delivery.status = DeliveryStatus.FAILED.value
+        destination.status = DestinationStatus.NEEDS_ATTENTION.value
+    else:
+        delivery.status = DeliveryStatus.RETRYING.value
+        delivery.available_at = now + retry_in
+        destination.status = DestinationStatus.RETRYING.value
+    session.commit()
+    return True
+
+
+def decrypt_telegram_config(
+    destination: Destination, cipher: CredentialCipher
+) -> TelegramDestinationConfig:
+    if (
+        destination.encrypted_config is None
+        or destination.config_nonce is None
+        or destination.encryption_key_version is None
+    ):
+        raise CredentialEncryptionError("Telegram destination configuration is unavailable.")
+    value = cipher.decrypt(
+        destination.encrypted_config,
+        destination.config_nonce,
+        destination.encryption_key_version,
+        _destination_aad(destination),
+    )
+    try:
+        return TelegramDestinationConfig.model_validate(value)
+    except ValidationError as error:
+        raise CredentialEncryptionError(
+            "Stored Telegram destination configuration is invalid."
+        ) from error
+
+
+def _store_telegram_config(
+    destination: Destination, config: TelegramDestinationConfig, cipher: CredentialCipher
+) -> None:
+    ciphertext, nonce, key_version = cipher.encrypt(
+        config.model_dump(mode="json"), _destination_aad(destination)
+    )
+    destination.encrypted_config = ciphertext
+    destination.config_nonce = nonce
+    destination.encryption_key_version = key_version
+
+
+def _destination_aad(destination: Destination) -> bytes:
+    return f"destination:{destination.id}:{destination.workspace_id}:{destination.type}".encode()
+
+
+def _enable_default_rules(
+    session: Session, repository: DestinationRepository, destination: Destination
+) -> None:
+    apps = list(
+        session.scalars(select(MobileApp).where(MobileApp.workspace_id == destination.workspace_id))
+    )
+    for mobile_app in apps:
+        rule = repository.get_rule(mobile_app.id, destination.id)
+        if rule is None:
+            rule = AppDestinationRule()
+            rule.id = uuid4()
+            rule.app_id = mobile_app.id
+            rule.destination_id = destination.id
+            repository.add(rule)
+        rule.enabled = True
+        rule.min_rating = 1
+        rule.max_rating = 5
+        rule.notify_edits = True
+        rule.delivery_mode = "individual"
+
+
+def _create_delivery(
+    repository: DestinationRepository, destination_id: UUID, *, now: datetime
+) -> Delivery:
+    delivery = Delivery()
+    delivery.id = uuid4()
+    delivery.destination_id = destination_id
+    delivery.event_id = None
+    delivery.status = DeliveryStatus.QUEUED.value
+    delivery.available_at = now
+    delivery.created_at = now
+    delivery.updated_at = now
+    repository.add(delivery)
+    return delivery
+
+
+def _connect_code_hash(secret: str, code: str) -> str:
+    return hmac.new(secret.encode(), code.encode(), hashlib.sha256).hexdigest()
+
+
+def _connect_code_from_text(text: str | None) -> str | None:
+    if text is None:
+        return None
+    parts = text.strip().split()
+    if len(parts) != 2:
+        return None
+    command = parts[0].split("@", 1)[0].casefold()
+    code = parts[1]
+    if command not in {"/connect", "/start"} or not 16 <= len(code) <= 64:
+        return None
+    if not all(character.isalnum() or character in "-_" for character in code):
+        return None
+    return code
+
+
+def _chat_label(chat: TelegramChat) -> str:
+    label = chat.title or chat.first_name or (f"@{chat.username}" if chat.username else None)
+    normalized = " ".join(label.split()) if label else "Telegram chat"
+    return normalized[:255]
+
+
+def _rule_matches(rule: AppDestinationRule, event: NotificationEvent) -> bool:
+    rating = event.payload.get("rating")
+    if not isinstance(rating, int) or not rule.min_rating <= rating <= rule.max_rating:
+        return False
+    return event.event_type != "review.updated" or rule.notify_edits
+
+
+def _test_message() -> str:
+    return (
+        "ReviewCourier test notification\n\n"
+        "Telegram is connected. New and edited Google Play reviews will appear here."
+    )
+
+
+def _review_message(event: NotificationEvent) -> str:
+    payload = cast(Mapping[str, object], event.payload)
+    app_name = event.app.display_name
+    rating_value = payload.get("rating")
+    rating = rating_value if isinstance(rating_value, int) else 0
+    heading = (
+        "Edited Google Play review"
+        if event.event_type == "review.updated"
+        else "New Google Play review"
+    )
+    author = _clean_text(payload.get("author_name"), fallback="Anonymous reviewer", limit=200)
+    title = _clean_text(payload.get("title"), fallback="", limit=300)
+    body = _clean_text(payload.get("body"), fallback="No review text", limit=3000)
+    metadata = [
+        value
+        for value in (
+            _optional_text(payload.get("app_version_name")),
+            _optional_text(payload.get("locale")),
+        )
+        if value
+    ]
+    lines = [heading, app_name, f"{'★' * rating}{'☆' * (5 - rating)} · {author}"]
+    if metadata:
+        lines.append(" · ".join(metadata))
+    if title:
+        lines.extend(("", title))
+    lines.extend(("", body))
+    return "\n".join(lines)[:_MAX_TELEGRAM_TEXT]
+
+
+def _clean_text(value: object, *, fallback: str, limit: int) -> str:
+    if not isinstance(value, str):
+        return fallback
+    normalized = " ".join(value.split())
+    return (normalized or fallback)[:limit]
+
+
+def _optional_text(value: object) -> str | None:
+    return _clean_text(value, fallback="", limit=100) or None
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)

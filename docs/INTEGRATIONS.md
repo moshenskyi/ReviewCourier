@@ -167,6 +167,39 @@ For Telegram channels, document required bot admin permission to post.
 
 Do not ask customers for their own Telegram bot tokens.
 
+Implemented configuration:
+
+```text
+TELEGRAM_BOT_TOKEN
+TELEGRAM_BOT_USERNAME
+TELEGRAM_WEBHOOK_SECRET
+```
+
+In production, register exactly this HTTPS webhook URL with Telegram:
+
+```text
+{PUBLIC_BASE_URL}/webhooks/telegram
+```
+
+Pass `TELEGRAM_WEBHOOK_SECRET` as Bot API `setWebhook.secret_token` and subscribe to `message`
+and `channel_post` updates. The application rejects requests without the matching
+`X-Telegram-Bot-Api-Secret-Token` header. The secret must use only `A-Z`, `a-z`, `0-9`, `_` and
+`-`, matching Telegram's Bot API restriction.
+
+Connection codes are URL-safe, single-use, expire after 15 minutes and are stored only as keyed
+SHA-256 digests. Telegram update IDs are persisted for replay protection. Chat identifiers are
+stored inside the same versioned AES-GCM envelope used for other provider credentials and are
+bound to destination/workspace/type through authenticated associated data.
+
+Review and test messages are queued in PostgreSQL before dispatch. Celery Beat recovers queued,
+retrying and expired leased deliveries. Telegram does not offer an application-supplied
+idempotency key for `sendMessage`, so a worker crash after Telegram accepts a message but before
+the database commit can still produce a duplicate; leases prevent concurrent sends and minimize
+that unavoidable window.
+
+Messages use plain Bot API text without `parse_mode`, so review text cannot inject Telegram
+Markdown or HTML. Link previews are disabled and text is bounded to Telegram's message limit.
+
 ## Email
 
 1. User enters destination email.

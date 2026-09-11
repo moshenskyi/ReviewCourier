@@ -1,5 +1,6 @@
 # pyright: reportUntypedFunctionDecorator=false, reportUnknownVariableType=false
 
+from datetime import timedelta
 from typing import cast
 from uuid import UUID
 
@@ -7,10 +8,15 @@ from flask import Blueprint, abort, redirect, render_template, url_for
 from flask.typing import ResponseReturnValue
 from flask_login import current_user, login_required
 
+from app.apps.models import MobileApp
 from app.apps.repository import AppRepository
 from app.auth.forms import EmptyForm
 from app.auth.models import User
-from app.extensions import get_db_session
+from app.clock import utc_now
+from app.destinations.domain import DeliveryStatus, DestinationStatus
+from app.destinations.models import Delivery, Destination
+from app.extensions import db, get_db_session
+from app.reviews.models import Review
 from app.workspaces.models import Workspace
 from app.workspaces.service import get_user_workspace, get_workspace_for_member
 
@@ -37,15 +43,45 @@ def overview() -> ResponseReturnValue:
         return redirect(url_for("auth.verify_email"))
     workspace = _current_workspace(user)
     connected_apps = AppRepository(get_db_session()).list_for_workspace(workspace.id)
+    session = get_db_session()
+    since = utc_now() - timedelta(days=7)
+    destination_count = (
+        session.scalar(
+            db.select(db.func.count(Destination.id)).where(
+                Destination.workspace_id == workspace.id,
+                Destination.status != DestinationStatus.DISCONNECTED.value,
+            )
+        )
+        or 0
+    )
+    review_count = (
+        session.scalar(
+            db.select(db.func.count(Review.id))
+            .join(MobileApp)
+            .where(MobileApp.workspace_id == workspace.id, Review.first_seen_at >= since)
+        )
+        or 0
+    )
+    failed_count = (
+        session.scalar(
+            db.select(db.func.count(Delivery.id))
+            .join(Destination)
+            .where(
+                Destination.workspace_id == workspace.id,
+                Delivery.status == DeliveryStatus.FAILED.value,
+            )
+        )
+        or 0
+    )
     return render_template(
         "dashboard/overview.html",
         workspace=workspace,
         connected_apps=connected_apps,
         metrics={
             "apps": len(connected_apps),
-            "destinations": 0,
-            "reviews": 0,
-            "failed_deliveries": 0,
+            "destinations": destination_count,
+            "reviews": review_count,
+            "failed_deliveries": failed_count,
         },
         logout_form=EmptyForm(),
     )
@@ -63,18 +99,6 @@ def _placeholder(title: str, description: str) -> ResponseReturnValue:
         workspace=workspace,
         logout_form=EmptyForm(),
     )
-
-
-@dashboard.get("/destinations")
-@login_required
-def destinations() -> ResponseReturnValue:
-    return _placeholder("Destinations", "Delivery destinations are not connected yet.")
-
-
-@dashboard.get("/deliveries")
-@login_required
-def deliveries() -> ResponseReturnValue:
-    return _placeholder("Deliveries", "Delivery history will appear after a destination is added.")
 
 
 @dashboard.get("/billing")

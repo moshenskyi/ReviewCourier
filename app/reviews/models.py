@@ -21,6 +21,7 @@ from app.extensions import db
 
 if TYPE_CHECKING:
     from app.apps.models import MobileApp
+    from app.destinations.models import Delivery
 
 json_type = JSON().with_variant(JSONB(), "postgresql")
 
@@ -106,3 +107,6 @@ class NotificationEvent(db.Model):
 
     app: Mapped["MobileApp"] = relationship(back_populates="notification_events")
     review: Mapped[Review] = relationship(back_populates="notification_events")
+    deliveries: Mapped[list["Delivery"]] = relationship(
+        back_populates="event", cascade="all, delete-orphan"
+    )
