@@ -9,7 +9,7 @@ description = "Deliver mobile app reviews to the tools teams already use."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    "alembic==1.19.2",
+    "alembic==1.20.0",
     "argon2-cffi==25.1.0",
     "Authlib==1.8.0",
     "celery[redis]==5.6.3",
