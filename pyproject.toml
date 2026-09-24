@@ -27,7 +27,7 @@ dependencies = [
     "pydantic==2.13.5",
     "redis==6.4.0",
     "requests==2.34.2",
-    "SQLAlchemy==2.0.52",
+    "SQLAlchemy==2.0.54",
 ]
 
 [project.optional-dependencies]
