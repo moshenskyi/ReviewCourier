@@ -21,9 +21,11 @@ from app.destinations.models import Delivery
 from app.destinations.repository import DeliveryRepository
 from app.destinations.service import (
     prepare_claimed_delivery,
+    prepare_claimed_slack_delivery,
     record_delivery_failure,
     record_delivery_success,
 )
+from app.destinations.slack import get_slack_client
 from app.destinations.telegram import get_telegram_client
 from app.extensions import get_db_session
 from app.providers.service import credential_cipher_from_config
@@ -45,9 +47,9 @@ def schedule_due_deliveries() -> int:
     dispatched = 0
     for claim in claims:
         try:
-            cast(Any, deliver_telegram).apply_async(
-                args=(str(claim.delivery_id), str(claim.lease_token))
-            )
+            destination_type = repository.get_type_for_delivery(claim.delivery_id)
+            task = deliver_slack if destination_type == "slack" else deliver_telegram
+            cast(Any, task).apply_async(args=(str(claim.delivery_id), str(claim.lease_token)))
         except Exception:
             repository.release_claim(claim.delivery_id, claim.lease_token)
         else:
@@ -100,6 +102,53 @@ def deliver_telegram(task: Task, delivery_id_value: str, lease_token_value: str)
     except CredentialEncryptionError:
         error = PermanentDestinationError(
             "Stored Telegram configuration could not be read.",
+            code="credential_decryption_failed",
+        )
+        record_delivery_failure(session, delivery_id, lease_token, error, now=now, retry_in=None)
+        return {"status": "failed"}
+    except DestinationError as error:
+        retry_in = _retry_delay(session, delivery_id, error)
+        record_delivery_failure(
+            session, delivery_id, lease_token, error, now=now, retry_in=retry_in
+        )
+        if retry_in is None:
+            return {"status": "failed"}
+        raise task.retry(exc=error, countdown=retry_in.total_seconds()) from error
+    record_delivery_success(
+        session,
+        delivery_id,
+        lease_token,
+        result.provider_message_id,
+        now=utc_now(),
+    )
+    return {"status": "delivered"}
+
+
+@celery_app.task(
+    bind=True,
+    name="app.tasks.delivery.deliver_slack",
+    max_retries=_MAX_ATTEMPTS - 1,
+    ignore_result=True,
+)
+def deliver_slack(task: Task, delivery_id_value: str, lease_token_value: str) -> dict[str, str]:
+    delivery_id = UUID(delivery_id_value)
+    lease_token = UUID(lease_token_value)
+    session = get_db_session()
+    now = utc_now()
+    try:
+        message = prepare_claimed_slack_delivery(
+            session,
+            delivery_id,
+            lease_token,
+            credential_cipher_from_config(current_app.config),
+            now=now,
+        )
+        if message is None:
+            return {"status": "stale"}
+        result = get_slack_client(current_app).send_message(message.webhook_url, message.text)
+    except CredentialEncryptionError:
+        error = PermanentDestinationError(
+            "Stored Slack configuration could not be read.",
             code="credential_decryption_failed",
         )
         record_delivery_failure(session, delivery_id, lease_token, error, now=now, retry_in=None)

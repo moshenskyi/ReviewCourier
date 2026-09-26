@@ -61,6 +61,8 @@ def test_deployed_profiles_enable_secure_browser_controls(
         "PUBLIC_BASE_URL": "https://reviews.example.com",
         "GOOGLE_PLAY_CLIENT_ID": "google-client-id",
         "GOOGLE_PLAY_CLIENT_SECRET": "google-client-secret",
+        "SLACK_CLIENT_ID": "slack-client-id",
+        "SLACK_CLIENT_SECRET": "slack-client-secret",
         "TELEGRAM_BOT_TOKEN": "123456:test-token",
         "TELEGRAM_BOT_USERNAME": "reviewcourier_test_bot",
         "TELEGRAM_WEBHOOK_SECRET": "telegram-webhook-secret",

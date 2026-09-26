@@ -14,6 +14,7 @@ from app.config import load_config, validate_telegram_config
 from app.dashboard.routes import dashboard
 from app.destinations import models as destination_models
 from app.destinations.routes import destinations
+from app.destinations.slack_oauth import init_slack_oauth
 from app.extensions import csrf, db, limiter, login_manager, redis_store
 from app.health.routes import health
 from app.main.routes import main
@@ -46,6 +47,7 @@ def create_app(
     limiter.init_app(app)
     init_login_manager()
     init_google_oauth(app)
+    init_slack_oauth(app)
     init_commands(app)
     app.register_blueprint(main)
     app.register_blueprint(auth)

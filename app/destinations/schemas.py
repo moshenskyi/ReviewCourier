@@ -70,3 +70,35 @@ class TelegramErrorResponse(BaseModel):
     ok: bool
     error_code: int | None = None
     parameters: TelegramErrorParameters | None = None
+
+
+class SlackIncomingWebhook(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    channel: str = Field(min_length=1, max_length=255)
+    channel_id: str = Field(min_length=1, max_length=64)
+    url: str = Field(
+        min_length=1,
+        max_length=2048,
+        pattern=r"^https://hooks\.slack(?:-gov)?\.com/services/[A-Za-z0-9/_-]+$",
+    )
+
+
+class SlackOAuthResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    ok: bool
+    scope: str = ""
+    team: dict[str, object]
+    incoming_webhook: SlackIncomingWebhook
+
+
+class SlackDestinationConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    webhook_url: str = Field(
+        min_length=1,
+        max_length=2048,
+        pattern=r"^https://hooks\.slack(?:-gov)?\.com/services/[A-Za-z0-9/_-]+$",
+    )
+    channel_id: str = Field(min_length=1, max_length=64)
