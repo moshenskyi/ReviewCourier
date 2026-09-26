@@ -17,13 +17,20 @@ from app.destinations.domain import (
     DeliveryStatus,
     DestinationStatus,
     DestinationType,
+    SlackMessage,
     TelegramConnectResult,
     TelegramMessage,
 )
 from app.destinations.errors import DestinationError
 from app.destinations.models import AppDestinationRule, Delivery, Destination, TelegramConnectCode
 from app.destinations.repository import DeliveryRepository, DestinationRepository
-from app.destinations.schemas import TelegramChat, TelegramDestinationConfig, TelegramUpdate
+from app.destinations.schemas import (
+    SlackDestinationConfig,
+    SlackOAuthResponse,
+    TelegramChat,
+    TelegramDestinationConfig,
+    TelegramUpdate,
+)
 from app.rendering.domain import ReviewCardData
 from app.reviews.models import NotificationEvent
 from app.security.credentials import CredentialCipher, CredentialEncryptionError
@@ -117,8 +124,14 @@ def connect_telegram_from_update(
 
 
 def disconnect_telegram(session: Session, workspace_id: UUID) -> bool:
+    return disconnect_destination(session, workspace_id, DestinationType.TELEGRAM)
+
+
+def disconnect_destination(
+    session: Session, workspace_id: UUID, destination_type: DestinationType
+) -> bool:
     repository = DestinationRepository(session)
-    destination = repository.get_telegram_for_workspace(workspace_id)
+    destination = repository.get_for_workspace(workspace_id, destination_type.value)
     if destination is None or destination.status == DestinationStatus.DISCONNECTED.value:
         return False
     destination.encrypted_config = None
@@ -146,7 +159,10 @@ def disconnect_telegram(session: Session, workspace_id: UUID) -> bool:
             lease_token=None,
             lease_expires_at=None,
             error_code="destination_disconnected",
-            error_message="Telegram was disconnected before this message was delivered.",
+            error_message=(
+                f"{destination_type.value.title()} was disconnected before this message "
+                "was delivered."
+            ),
         ),
         execution_options={"synchronize_session": False},
     )
@@ -155,21 +171,73 @@ def disconnect_telegram(session: Session, workspace_id: UUID) -> bool:
 
 
 def queue_test_delivery(
-    session: Session, workspace_id: UUID, *, now: datetime | None = None
+    session: Session,
+    workspace_id: UUID,
+    destination_type: DestinationType = DestinationType.TELEGRAM,
+    *,
+    now: datetime | None = None,
 ) -> Delivery:
     repository = DestinationRepository(session)
-    destination = repository.get_telegram_for_workspace(workspace_id)
+    destination = repository.get_for_workspace(workspace_id, destination_type.value)
     if (
         destination is None
         or destination.status == DestinationStatus.DISCONNECTED.value
         or destination.encrypted_config is None
     ):
-        raise DestinationError("Connect Telegram before sending a test.")
+        raise DestinationError(f"Connect {destination_type.value.title()} before sending a test.")
     if destination.status == DestinationStatus.NEEDS_ATTENTION.value:
         destination.status = DestinationStatus.RETRYING.value
     delivery = _create_delivery(repository, destination.id, now=now or utc_now())
     repository.commit()
     return delivery
+
+
+def connect_slack(
+    session: Session,
+    workspace_id: UUID,
+    provider_response: Mapping[str, object],
+    cipher: CredentialCipher,
+    *,
+    now: datetime | None = None,
+) -> Destination:
+    try:
+        grant = SlackOAuthResponse.model_validate(provider_response)
+    except ValidationError as error:
+        raise DestinationError("Slack returned an invalid authorization response.") from error
+    scopes = {scope for value in grant.scope.split(",") for scope in value.split()}
+    if not grant.ok or "incoming-webhook" not in scopes:
+        raise DestinationError("Slack did not grant incoming webhook access.")
+    team_name = grant.team.get("name")
+    if not isinstance(team_name, str) or not team_name.strip():
+        raise DestinationError("Slack did not identify the connected workspace.")
+
+    repository = DestinationRepository(session)
+    destination = repository.get_for_workspace(workspace_id, DestinationType.SLACK.value)
+    connected_at = now or utc_now()
+    if destination is None:
+        destination = Destination()
+        destination.id = uuid4()
+        destination.workspace_id = workspace_id
+        destination.type = DestinationType.SLACK.value
+        destination.created_at = connected_at
+        repository.add(destination)
+    destination.label = f"{team_name.strip()} · {grant.incoming_webhook.channel}"[:255]
+    destination.status = DestinationStatus.CONNECTED.value
+    destination.last_error_at = None
+    destination.last_error_code = None
+    destination.last_error_message = None
+    _store_destination_config(
+        destination,
+        SlackDestinationConfig(
+            webhook_url=grant.incoming_webhook.url,
+            channel_id=grant.incoming_webhook.channel_id,
+        ).model_dump(mode="json"),
+        cipher,
+    )
+    repository.flush()
+    _enable_default_rules(session, repository, destination)
+    repository.commit()
+    return destination
 
 
 def create_deliveries_for_events(
@@ -261,6 +329,27 @@ def prepare_claimed_delivery(
     )
 
 
+def prepare_claimed_slack_delivery(
+    session: Session,
+    delivery_id: UUID,
+    lease_token: UUID,
+    cipher: CredentialCipher,
+    *,
+    now: datetime,
+) -> SlackMessage | None:
+    delivery = DeliveryRepository(session).get_claimed(delivery_id, lease_token)
+    if delivery is None:
+        session.rollback()
+        return None
+    config = decrypt_slack_config(delivery.destination, cipher)
+    text = _test_message() if delivery.event is None else _review_message(delivery.event)
+    delivery.status = DeliveryStatus.SENDING.value
+    delivery.attempt_count += 1
+    delivery.last_attempt_at = now
+    session.commit()
+    return SlackMessage(webhook_url=config.webhook_url, text=text)
+
+
 def record_delivery_success(
     session: Session,
     delivery_id: UUID,
@@ -304,8 +393,11 @@ def record_delivery_failure(
         session.rollback()
         return False
     delivery.error_code = error.code[:64]
-    delivery.error_message = "Telegram delivery failed. Check the bot's access to this chat."
     destination = delivery.destination
+    provider_name = destination.type.title()
+    delivery.error_message = (
+        f"{provider_name} delivery failed. Reconnect the destination if the problem continues."
+    )
     destination.last_error_at = now
     destination.last_error_code = delivery.error_code
     destination.last_error_message = delivery.error_message
@@ -346,15 +438,53 @@ def decrypt_telegram_config(
         ) from error
 
 
+def decrypt_slack_config(
+    destination: Destination, cipher: CredentialCipher
+) -> SlackDestinationConfig:
+    value = _decrypt_destination_config(destination, cipher, "Slack")
+    try:
+        return SlackDestinationConfig.model_validate(value)
+    except ValidationError as error:
+        raise CredentialEncryptionError(
+            "Stored Slack destination configuration is invalid."
+        ) from error
+
+
 def _store_telegram_config(
     destination: Destination, config: TelegramDestinationConfig, cipher: CredentialCipher
 ) -> None:
-    ciphertext, nonce, key_version = cipher.encrypt(
-        config.model_dump(mode="json"), _destination_aad(destination)
-    )
+    _store_destination_config(destination, config.model_dump(mode="json"), cipher)
+
+
+def _store_destination_config(
+    destination: Destination, config: Mapping[str, object], cipher: CredentialCipher
+) -> None:
+    ciphertext, nonce, key_version = cipher.encrypt(config, _destination_aad(destination))
     destination.encrypted_config = ciphertext
     destination.config_nonce = nonce
     destination.encryption_key_version = key_version
+
+
+def _decrypt_destination_config(
+    destination: Destination, cipher: CredentialCipher, provider_name: str
+) -> dict[str, object]:
+    if (
+        destination.encrypted_config is None
+        or destination.config_nonce is None
+        or destination.encryption_key_version is None
+    ):
+        raise CredentialEncryptionError(
+            f"{provider_name} destination configuration is unavailable."
+        )
+    return cast(
+        dict[str, object],
+        cipher.decrypt(
+            destination.encrypted_config,
+            destination.config_nonce,
+            destination.encryption_key_version,
+            _destination_aad(destination),
+        ),
+    )
 
 
 def _destination_aad(destination: Destination) -> bytes:
