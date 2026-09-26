@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 class Destination(db.Model):
     __tablename__ = "destinations"
     __table_args__ = (
-        CheckConstraint("type IN ('telegram')", name="ck_destinations_type"),
+        CheckConstraint("type IN ('telegram', 'slack')", name="ck_destinations_type"),
         CheckConstraint(
             "status IN ('connected', 'retrying', 'needs_attention', 'disconnected')",
             name="ck_destinations_status",

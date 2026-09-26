@@ -120,6 +120,15 @@ Preferred simple scope:
 
 - incoming webhook or minimum bot permissions needed for selected behavior.
 
+Implemented scope: `incoming-webhook` only. Slack's OAuth channel picker returns a channel-bound
+webhook URL. ReviewCourier validates the grant, encrypts the webhook URL with destination-bound
+associated data and never returns it to the browser. The exact callback is
+`{PUBLIC_BASE_URL}/dashboard/destinations/slack/callback`.
+
+Messages are JSON `text` payloads with Slack control characters escaped so untrusted review text
+cannot create mentions or links. Network/5xx/429 failures retry through the durable delivery
+lease; revoked or disabled hooks move the destination to needs-attention.
+
 UX:
 
 ```text
