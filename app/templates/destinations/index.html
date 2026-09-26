@@ -5,8 +5,35 @@
 {% block body %}
   {% call shell(workspace, logout_form) %}
     <p class="text-sm text-violet-300">Destinations</p>
-    <h1 class="mt-2 text-3xl font-semibold tracking-tight">Send reviews to Telegram</h1>
-    <p class="mt-2 max-w-2xl text-slate-400">Connect a private chat, group, supergroup or channel to receive new and edited Google Play reviews.</p>
+    <h1 class="mt-2 text-3xl font-semibold tracking-tight">Send reviews to your team</h1>
+    <p class="mt-2 max-w-2xl text-slate-400">Connect the destinations where your team already works. New and edited reviews use the same durable delivery history.</p>
+
+    {% if slack %}
+      <section class="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p class="text-sm text-slate-400">Slack</p>
+            <h2 class="mt-1 text-lg font-semibold">{{ destination_identity(slack, 'h-6 w-6') }}</h2>
+            <p class="mt-2 text-sm {{ 'text-emerald-300' if slack.status == 'connected' else 'text-amber-300' }}">{{ {'connected': 'Connected', 'retrying': 'Transient failure · Retrying', 'needs_attention': 'Needs attention'}[slack.status] }}</p>
+          </div>
+          <div class="flex gap-2">
+            <form method="post" action="{{ url_for('destinations.test_slack') }}">{{ form.hidden_tag() }}<button type="submit" class="rounded-xl border border-slate-700 px-4 py-2 text-sm hover:border-violet-400">Send test</button></form>
+            <form method="post" action="{{ url_for('destinations.disconnect_slack') }}">{{ form.hidden_tag() }}<button type="submit" class="rounded-xl border border-slate-700 px-4 py-2 text-sm hover:border-red-400 hover:text-red-300">Disconnect</button></form>
+          </div>
+        </div>
+        {% if slack.last_error_message %}<p class="mt-4 rounded-xl bg-amber-950/50 p-3 text-sm text-amber-200">{{ slack.last_error_message }}</p>{% endif %}
+      </section>
+    {% else %}
+      <section class="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+        <h2 class="text-lg font-semibold">Connect Slack</h2>
+        <p class="mt-2 text-sm text-slate-400">Authorize ReviewCourier and choose the channel that should receive reviews.</p>
+        <form method="post" action="{{ url_for('destinations.connect_slack_oauth') }}" class="mt-5">
+          {{ form.hidden_tag() }}
+          <button type="submit" class="rounded-xl bg-violet-500 px-5 py-3 text-sm font-semibold hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50" {% if not slack_configured %}disabled{% endif %}>Connect Slack</button>
+        </form>
+        {% if not slack_configured %}<p class="mt-3 text-sm text-amber-300">Slack OAuth is not configured in this environment.</p>{% endif %}
+      </section>
+    {% endif %}
 
     {% if telegram %}
       <section class="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
@@ -53,7 +80,7 @@
 
     <section class="mt-8 rounded-2xl border border-dashed border-slate-700 p-6">
       <h2 class="font-semibold">More destinations</h2>
-      <p class="mt-2 text-sm text-slate-400">Slack, Discord, email and signed webhooks arrive in the next milestone.</p>
+      <p class="mt-2 text-sm text-slate-400">Verified email and signed webhooks are next in this milestone. Discord follows afterward.</p>
     </section>
   {% endcall %}
 {% endblock %}

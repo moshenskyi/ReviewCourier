@@ -20,10 +20,13 @@ class DestinationRepository:
         self._session = session
 
     def get_telegram_for_workspace(self, workspace_id: UUID) -> Destination | None:
+        return self.get_for_workspace(workspace_id, "telegram")
+
+    def get_for_workspace(self, workspace_id: UUID, destination_type: str) -> Destination | None:
         return self._session.scalar(
             select(Destination).where(
                 Destination.workspace_id == workspace_id,
-                Destination.type == "telegram",
+                Destination.type == destination_type,
             )
         )
 
@@ -98,6 +101,11 @@ class DeliveryRepository:
 
     def add(self, delivery: Delivery) -> None:
         self._session.add(delivery)
+
+    def get_type_for_delivery(self, delivery_id: UUID) -> str | None:
+        return self._session.scalar(
+            select(Destination.type).join(Delivery).where(Delivery.id == delivery_id)
+        )
 
     def get_existing(self, event_id: UUID, destination_id: UUID) -> Delivery | None:
         return self._session.scalar(

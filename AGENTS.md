@@ -30,6 +30,7 @@ The product must remain useful without LLM/AI features.
 3. Only the relevant document(s) from `docs/` for the task.
 
 Do **not** load every design file unless the task actually needs them.
+Read `WORK_HISTORY.md` only when historical implementation context is needed.
 
 ## Documentation map
 
@@ -45,6 +46,7 @@ Do **not** load every design file unless the task actually needs them.
 | Docker, deployment, scaling, backups, observability | `docs/INFRASTRUCTURE.md` |
 | Payments, plans and internal admin | `docs/BILLING_ADMIN.md` |
 | Milestones and future scope | `docs/ROADMAP.md` |
+| Completed milestones and dated session history | `WORK_HISTORY.md` |
 
 ## Architecture rules that cannot be silently changed
 
@@ -71,6 +73,13 @@ Before changing code:
 3. Inspect existing code/tests before proposing new structure.
 4. If a third-party API is involved, verify current official documentation rather than guessing.
 5. Keep the change scoped; do not bundle unrelated refactors.
+
+Before starting a new milestone:
+
+1. move every item under `PROGRESS.md` → `Completed` into `WORK_HISTORY.md`;
+2. start a fresh `Completed` list containing only work from the new current milestone;
+3. move dated session-log entries into `WORK_HISTORY.md` rather than accumulating them in
+   `PROGRESS.md`.
 
 Before ending a substantial coding session:
 

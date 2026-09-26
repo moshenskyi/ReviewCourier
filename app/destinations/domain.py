@@ -8,6 +8,7 @@ from app.rendering.domain import ReviewCardData
 
 class DestinationType(StrEnum):
     TELEGRAM = "telegram"
+    SLACK = "slack"
 
 
 class DestinationStatus(StrEnum):
@@ -43,6 +44,12 @@ class TelegramMessage:
     chat_id: str
     text: str
     review_card: ReviewCardData | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SlackMessage:
+    webhook_url: str
+    text: str
 
 
 @dataclass(frozen=True, slots=True)
