@@ -4,7 +4,7 @@
 > Update it at the end of every substantial implementation session.
 > Completed prior milestones and dated session logs live in `WORK_HISTORY.md`.
 
-Last updated: **2026-09-12**
+Last updated: **2026-09-27**
 
 ## Current status
 
@@ -30,6 +30,9 @@ working tree for user review.
   `0005_cron_polling` and re-upgrade against PostgreSQL 17.
 - [x] Slack slice quality/security gates pass: Ruff, strict Pyright, 67 tests, pip-audit, npm audit,
   full-history Gitleaks and a Python 3.13 production image build.
+- [x] Fixed the live Slack OAuth callback token exchange for Authlib: the callback now reuses the
+  redirect URI restored from cached OAuth state instead of passing it twice and raising `TypeError`.
+  The focused Slack suite, Ruff and strict Pyright pass on Python 3.13.
 
 ### In progress
 
@@ -44,18 +47,19 @@ working tree for user review.
 
 ## Next actions
 
-1. Implement verified email destinations on the existing durable delivery pipeline.
-2. Implement signed generic webhooks with DNS/IP validation, rebinding protection, strict HTTPS
+1. Deploy the Slack OAuth callback fix to staging and complete a fresh connect/test/disconnect pass.
+2. Implement verified email destinations on the existing durable delivery pipeline.
+3. Implement signed generic webhooks with DNS/IP validation, rebinding protection, strict HTTPS
    timeouts, response limits and redirects disabled.
-3. Create the Railway web, worker and poller services described in `docs/RAILWAY.md`, apply
+4. Create the Railway web, worker and poller services described in `docs/RAILWAY.md`, apply
    migration `0006_slack_destination`, and set the poller cron schedule to `0 17 * * *` UTC.
-4. Configure the Slack app with the production callback, add `SLACK_CLIENT_ID` and
+5. Configure the Slack app with the production callback, add `SLACK_CLIENT_ID` and
    `SLACK_CLIENT_SECRET`, and complete a live connect/test/disconnect acceptance pass.
-5. Run `flask --app wsgi:app telegram configure` in each deployed Web environment and complete
+6. Run `flask --app wsgi:app telegram configure` in each deployed Web environment and complete
    the live private-chat/group connection acceptance test.
-6. Complete the live acceptance path against a real Google Play app and destination when both
+7. Complete the live acceptance path against a real Google Play app and destination when both
    provider credentials are available.
-7. Add user-editable rating/edit delivery rules when the delivery-settings UI is scheduled.
+8. Add user-editable rating/edit delivery rules when the delivery-settings UI is scheduled.
 
 ## Known assumptions / unresolved decisions
 

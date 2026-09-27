@@ -19,7 +19,7 @@ class SlackOAuthGateway(Protocol):
 
     def authorize_redirect(self, redirect_uri: str) -> Response: ...
 
-    def fetch_token(self, redirect_uri: str) -> dict[str, Any]: ...
+    def fetch_token(self) -> dict[str, Any]: ...
 
 
 class AuthlibSlackOAuthGateway:
@@ -50,11 +50,9 @@ class AuthlibSlackOAuthGateway:
                 "Slack authorization is temporarily unavailable.", code="slack_oauth_unavailable"
             ) from error
 
-    def fetch_token(self, redirect_uri: str) -> dict[str, Any]:
+    def fetch_token(self) -> dict[str, Any]:
         try:
-            return cast(
-                dict[str, Any], self._client.authorize_access_token(redirect_uri=redirect_uri)
-            )
+            return cast(dict[str, Any], self._client.authorize_access_token())
         except RequestException as error:
             raise TransientDestinationError(
                 "Slack authorization is temporarily unavailable.", code="slack_oauth_unavailable"

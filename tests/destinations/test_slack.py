@@ -20,7 +20,7 @@ from app.destinations.service import (
     queue_test_delivery,
 )
 from app.destinations.slack import SlackClient, set_slack_client
-from app.destinations.slack_oauth import set_slack_oauth
+from app.destinations.slack_oauth import AuthlibSlackOAuthGateway, set_slack_oauth
 from app.extensions import db, get_db_session
 from app.providers.service import credential_cipher_from_config
 from app.tasks.delivery import deliver_slack
@@ -162,9 +162,22 @@ class FakeSlackOAuth:
         assert redirect_uri == ("http://localhost:8080/dashboard/destinations/slack/callback")
         return Response(status=302, headers={"Location": "https://slack.example/authorize"})
 
-    def fetch_token(self, redirect_uri: str) -> dict[str, Any]:
-        assert redirect_uri.endswith("/dashboard/destinations/slack/callback")
+    def fetch_token(self) -> dict[str, Any]:
         return cast(dict[str, Any], _grant())
+
+
+class FakeAuthlibClient:
+    def authorize_access_token(self) -> dict[str, object]:
+        return _grant()
+
+
+def test_slack_oauth_token_exchange_reuses_state_redirect_uri(
+    app: Flask, monkeypatch: MonkeyPatch
+) -> None:
+    gateway = AuthlibSlackOAuthGateway(app)
+    monkeypatch.setattr(gateway, "_client", FakeAuthlibClient())
+
+    assert gateway.fetch_token() == _grant()
 
 
 def test_slack_oauth_routes_connect_tenant_destination(
