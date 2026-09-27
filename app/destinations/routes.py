@@ -131,7 +131,7 @@ def slack_oauth_callback() -> ResponseReturnValue:
         return redirect(url_for("auth.verify_email"))
     _, workspace = context
     try:
-        response = get_slack_oauth(current_app).fetch_token(_slack_callback_url())
+        response = get_slack_oauth(current_app).fetch_token()
         connect_slack(
             get_db_session(),
             workspace.id,
