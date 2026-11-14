@@ -30,9 +30,12 @@ if TYPE_CHECKING:
 class Destination(db.Model):
     __tablename__ = "destinations"
     __table_args__ = (
-        CheckConstraint("type IN ('telegram', 'slack')", name="ck_destinations_type"),
         CheckConstraint(
-            "status IN ('connected', 'retrying', 'needs_attention', 'disconnected')",
+            "type IN ('telegram', 'slack', 'email', 'webhook')", name="ck_destinations_type"
+        ),
+        CheckConstraint(
+            "status IN ('connected', 'retrying', 'needs_attention', 'disconnected', "
+            "'pending_verification')",
             name="ck_destinations_status",
         ),
         UniqueConstraint("workspace_id", "type", name="uq_destinations_workspace_type"),
@@ -52,6 +55,7 @@ class Destination(db.Model):
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=DestinationStatus.CONNECTED.value
     )
+    review_card_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_code: Mapped[str | None] = mapped_column(String(64))
@@ -84,6 +88,18 @@ class TelegramConnectCode(db.Model):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
+
+
+class DestinationEmailChallenge(db.Model):
+    __tablename__ = "destination_email_challenges"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    destination_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("destinations.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class TelegramUpdateReceipt(db.Model):
@@ -144,6 +160,8 @@ class Delivery(db.Model):
     event_id: Mapped[UUID | None] = mapped_column(
         Uuid, ForeignKey("notification_events.id", ondelete="CASCADE")
     )
+    # Retain the issue identifier after verification for durable delivery history and retries.
+    email_verification_id: Mapped[UUID | None] = mapped_column(Uuid)
     destination_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("destinations.id", ondelete="CASCADE"), nullable=False
     )

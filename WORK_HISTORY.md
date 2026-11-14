@@ -3,6 +3,39 @@
 > Archived completed work and session history. Keep PROGRESS.md limited to the current milestone.
 > Move the prior milestone's completed items here before starting a new milestone.
 
+## Completed during Milestone 6
+
+- [x] Tenant-scoped Telegram review-card opt-in is persisted disabled-by-default and exposed on the
+  Destinations screen; Slack remains text-only because incoming webhooks cannot upload files.
+- [x] Test and real review events build length-bounded card DTOs from stored event snapshots, with
+  fixed Jinja/CSS templates, autoescaping, JavaScript disabled and polished long-text clipping.
+- [x] Celery workers render transient 1200×630 PNGs through bundled headless Chromium and upload
+  them with the bounded review text retained as the Telegram caption.
+- [x] A short-lived Redis lock permits one Chromium render across worker processes/replicas; busy,
+  Redis, template, browser and invalid-image failures fall back to normal text delivery.
+- [x] Reversible `0007_review_cards` migration passed upgrade, downgrade to
+  `0006_slack_destination` and re-upgrade against PostgreSQL 17.
+- [x] Milestone 6 gates pass: Ruff, strict Pyright, 72 tests, pip-audit, npm audit, full-history
+  Gitleaks, production image build and real Chromium renders for normal and maximum-length cards.
+
+## Completed during Milestone 5 before the Milestone 6 switch
+
+- [x] Least-privilege Slack OAuth requests only `incoming-webhook`, uses a ten-minute Redis-backed
+  state, derives the exact callback from `PUBLIC_BASE_URL` and lets Slack select the target channel.
+- [x] Slack OAuth grants are schema/scope validated; channel-bound webhook URLs are encrypted with
+  destination/workspace/type-bound AES-GCM associated data and never returned to the browser.
+- [x] Slack test and real-review messages use the durable delivery lease/retry pipeline; revoked
+  hooks move to needs-attention, transient/429 failures retry, and untrusted Slack control
+  characters are escaped to prevent review-supplied mentions or links.
+- [x] Tenant-scoped Slack reconnect, send-test and disconnect UI/routes are integrated with default
+  per-app rules, delivery history and secret deletion/cancellation on disconnect.
+- [x] Reversible `0006_slack_destination` migration passed upgrade, downgrade to
+  `0005_cron_polling` and re-upgrade against PostgreSQL 17.
+- [x] Slack slice quality/security gates pass: Ruff, strict Pyright, 67 tests, pip-audit, npm audit,
+  full-history Gitleaks and a Python 3.13 production image build.
+- [x] Fixed the live Slack OAuth callback token exchange for Authlib by reusing the redirect URI
+  restored from cached OAuth state. The focused Slack suite, Ruff and strict Pyright pass.
+
 ## Completed before Milestone 5
 
 - [x] Product concept defined.
@@ -160,6 +193,29 @@
 
 ## Session log
 
+### 2026-11-14
+
+- Resumed Milestone 5 and implemented verified email destinations plus signed generic webhooks
+  through the existing durable delivery pipeline. Archived the Milestone 6 completed list.
+- Added tenant-scoped dashboard flows, encrypted configuration, verification-code lifecycle,
+  timestamped signatures, public-IP pinning with verified TLS, response/timeout bounds and
+  duplicate/retry recovery protection. Documented receiver and deployment/rollback contracts.
+- Verified Ruff, strict Pyright, all 136 tests, PostgreSQL 17 migration upgrade/downgrade/re-upgrade,
+  competing delivery sessions, desktop/mobile Chromium rendering, full Python/npm dependency
+  audits, history/current-source secret scans, CSS, Compose and production image startup.
+- Updated existing vulnerable dependency pins to their published fixes. The production build
+  recovered a Docker Hub frontend timeout using the built-in builder. Live staging acceptance
+  remains pending.
+
+### 2026-09-27
+
+- Completed Milestone 6 review-card rendering: tenant-scoped Telegram opt-in, real/test event card
+  construction, bounded and autoescaped Jinja/CSS output, searchable captions and safe text fallback.
+- Added a distributed Redis render lock, fixed browser timeouts, transient PNG handling, long-text
+  visual bounds and reversible migration `0007_review_cards`.
+- Verified Ruff, strict Pyright, 72 tests, pip-audit, npm audit, full-history Gitleaks, PostgreSQL 17
+  migration reversibility, the production image build and normal/maximum-length Chromium renders.
+
 ### 2026-09-12
 
 - Began Milestone 5 with the complete Slack slice: least-privilege OAuth, encrypted channel-bound
@@ -269,4 +325,3 @@
 - Replaced misleading `Healthy` labels with `Connected` on the Apps screen and fixed the overview
   to list verified apps when its connected-app metric is nonzero; added browser-flow regression
   coverage and passed Ruff, strict Pyright and all 34 tests on Python 3.13.
-

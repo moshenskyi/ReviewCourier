@@ -1,5 +1,7 @@
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from uuid import uuid4
 
 from flask import Flask
@@ -8,9 +10,21 @@ from werkzeug.test import TestResponse
 from app.apps.domain import AppStatus
 from app.apps.models import MobileApp
 from app.apps.repository import AppRepository
+from app.destinations.domain import DeliveryResult, EmailMessage, WebhookMessage
+from app.destinations.email import EmailClient, set_email_client
 from app.destinations.models import Delivery
+from app.destinations.repository import DeliveryRepository
 from app.destinations.schemas import TelegramUpdate
-from app.destinations.service import connect_telegram_from_update, issue_telegram_connect_code
+from app.destinations.service import (
+    connect_email,
+    connect_telegram_from_update,
+    connect_webhook,
+    issue_telegram_connect_code,
+    prepare_claimed_delivery,
+    set_review_card_enabled,
+    verify_destination_email,
+)
+from app.destinations.webhook import WebhookClient, set_webhook_client
 from app.extensions import db, get_db_session
 from app.providers.domain import ConnectionStatus, ProviderType
 from app.providers.errors import ConnectionNeedsAttentionError, TransientProviderError
@@ -23,6 +37,7 @@ from app.reviews.polling import (
     record_attention_required,
     record_transient_poll_failure,
 )
+from app.tasks.delivery import deliver_external
 from app.workspaces.models import Workspace
 
 Signup = Callable[..., TestResponse]
@@ -235,6 +250,7 @@ def test_poll_creates_durable_deliveries_for_connected_telegram(app: Flask, sign
             "secret",
             credential_cipher_from_config(app.config),
         )
+        set_review_card_enabled(get_db_session(), workspace.id, enabled=True)
         confirmation = db.session.scalar(db.select(Delivery).where(Delivery.event_id.is_(None)))
         assert confirmation is not None
         db.session.delete(confirmation)
@@ -259,6 +275,30 @@ def test_poll_creates_durable_deliveries_for_connected_telegram(app: Flask, sign
         assert len(deliveries) == 2
         assert all(delivery.event_id is not None for delivery in deliveries)
         assert all(delivery.status == "queued" for delivery in deliveries)
+
+        delivery_claims = DeliveryRepository(get_db_session()).claim_due(
+            now, limit=10, lease_duration=timedelta(minutes=5)
+        )
+        messages = [
+            prepare_claimed_delivery(
+                get_db_session(),
+                delivery_claim.delivery_id,
+                delivery_claim.lease_token,
+                credential_cipher_from_config(app.config),
+                now=now,
+            )
+            for delivery_claim in delivery_claims
+        ]
+        review_cards = [message.review_card for message in messages if message is not None]
+        assert all(review_card is not None for review_card in review_cards)
+        assert any(
+            review_card is not None
+            and review_card.title == "Title"
+            and review_card.body == "Delivered review"
+            and review_card.author_name == "Reviewer"
+            and review_card.review_date == "Nov 14, 2023"
+            for review_card in review_cards
+        )
 
 
 def test_transient_failure_keeps_claim_for_retry_then_releases_it(
@@ -331,3 +371,96 @@ def test_permission_failure_stops_polling_and_exposes_sanitized_health(
             )
             == []
         )
+
+
+def test_polling_delivers_created_and_edited_reviews_to_email_and_webhook(
+    app: Flask, signup: Signup
+) -> None:
+    emails: list[EmailMessage] = []
+    webhooks: list[WebhookMessage] = []
+
+    class CaptureEmail(EmailClient):
+        def send(self, message: EmailMessage) -> DeliveryResult:
+            emails.append(message)
+            return DeliveryResult("mail-123")
+
+    class CaptureWebhook(WebhookClient):
+        def send(self, message: WebhookMessage) -> DeliveryResult:
+            webhooks.append(message)
+            return DeliveryResult("accepted")
+
+    with app.app_context():
+        mobile_app = _connected_app(app, signup)
+        session = get_db_session()
+        cipher = credential_cipher_from_config(app.config)
+        issue = connect_email(
+            session,
+            mobile_app.workspace_id,
+            "reviews@example.com",
+            cipher,
+            cast(str, app.config["SECRET_KEY"]),
+        )
+        secret = connect_webhook(
+            session, mobile_app.workspace_id, "https://example.com/hook", cipher
+        )
+        set_email_client(app, CaptureEmail("key", "sender@example.com"))
+        set_webhook_client(app, CaptureWebhook())
+        now = datetime.now(UTC)
+        claim = AppRepository(session).claim_due(
+            now, limit=1, lease_duration=timedelta(minutes=15)
+        )[0]
+        first = poll_google_play_app(
+            session,
+            mobile_app.id,
+            claim.lease_token,
+            cipher,
+            PagedReviewsClient("Original <script>review</script>"),
+            StaticTokenRefresher(),
+            now=now,
+        )
+        assert first.created == 2
+        # The pending address receives only its verification message.
+        claims = DeliveryRepository(session).claim_due(
+            now + timedelta(seconds=1), limit=10, lease_duration=timedelta(minutes=5)
+        )
+        assert len(claims) == 3
+        for delivery_claim in claims:
+            assert cast(Any, deliver_external).run(
+                str(delivery_claim.delivery_id), str(delivery_claim.lease_token)
+            ) == {"status": "delivered"}
+        assert len(emails) == 1 and issue.code in emails[0].text
+        assert len(webhooks) == 2
+        verify_destination_email(
+            session, mobile_app.workspace_id, issue.code, cast(str, app.config["SECRET_KEY"])
+        )
+        mobile_app.next_poll_at = now
+        session.commit()
+        claim = AppRepository(session).claim_due(
+            now + timedelta(seconds=2), limit=1, lease_duration=timedelta(minutes=15)
+        )[0]
+        second = poll_google_play_app(
+            session,
+            mobile_app.id,
+            claim.lease_token,
+            cipher,
+            PagedReviewsClient("Edited <script>review</script>", 1_700_000_100),
+            StaticTokenRefresher(),
+            now=now + timedelta(seconds=2),
+        )
+        assert second.updated == 1 and second.unchanged == 1
+        claims = DeliveryRepository(session).claim_due(
+            now + timedelta(seconds=3), limit=10, lease_duration=timedelta(minutes=5)
+        )
+        assert len(claims) == 2
+        for delivery_claim in claims:
+            assert cast(Any, deliver_external).run(
+                str(delivery_claim.delivery_id), str(delivery_claim.lease_token)
+            ) == {"status": "delivered"}
+        assert len(emails) == 2 and "Edited <script>review</script>" in emails[-1].text
+        assert len(webhooks) == 3 and webhooks[-1].signing_secret == secret
+        payload = json.loads(webhooks[-1].body)
+        assert payload["event"] == "review.updated"
+        assert payload["data"]["review"]["body"] == "Edited <script>review</script>"
+        assert payload["data"]["app"]["package_name"] == "com.example.polling"
+        history = DeliveryRepository(session).list_for_workspace(mobile_app.workspace_id)
+        assert len(history) == 5 and all(delivery.status == "delivered" for delivery in history)

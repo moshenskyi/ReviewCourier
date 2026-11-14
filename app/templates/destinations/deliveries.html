@@ -15,7 +15,7 @@
             {% for delivery in deliveries %}
               <tr>
                 <td class="p-4 text-slate-400">{{ delivery.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</td>
-                <td class="p-4">{{ delivery.event.app.display_name if delivery.event else 'Test notification' }}</td>
+                <td class="p-4">{% if delivery.email_verification_id %}Email verification{% elif delivery.event %}{{ delivery.event.app.display_name }}{% else %}Test notification{% endif %}</td>
                 <td class="p-4">{{ destination_identity(delivery.destination) }}</td>
                 <td class="p-4 {{ 'text-emerald-300' if delivery.status == 'delivered' else ('text-amber-300' if delivery.status in ('queued', 'sending', 'retrying') else ('text-slate-500' if delivery.status == 'filtered' else 'text-rose-300')) }}">{{ delivery.status.replace('_', ' ')|title }}</td>
                 <td class="p-4 text-slate-400">{{ delivery.error_message or ((delivery.attempt_count|string) ~ ' attempt(s)' if delivery.attempt_count else 'Waiting') }}</td>

@@ -228,9 +228,12 @@ that unavoidable window.
 Messages use plain Bot API text without `parse_mode`, so review text cannot inject Telegram
 Markdown or HTML. Link previews are disabled and text is bounded to Telegram's message limit.
 
-Manual test deliveries render a clearly labeled 1200×630 sample review card from a safe DTO and
-Jinja template in the Celery worker, then upload the PNG through Telegram `sendPhoto`. If Chromium
-rendering fails, delivery falls back to the equivalent plain-text sample.
+Each Telegram destination can opt into review-card images from the dashboard. Test and real
+individual-review deliveries build a length-bounded card DTO, render a 1200×630 PNG from the fixed
+Jinja/CSS template in the Celery worker, and upload it through Telegram `sendPhoto`. The bounded
+plain-text notification remains in the photo caption so the review stays searchable and accessible.
+If the renderer is busy, Redis is unavailable, Chromium fails or the generated PNG is invalid,
+delivery falls back to the equivalent plain-text message without retrying the render.
 
 ## Email
 
@@ -238,6 +241,23 @@ rendering fails, delivery falls back to the equivalent plain-text sample.
 2. Send verification link/code.
 3. Destination activates only after verification.
 4. Transactional email provider handles delivery.
+
+Implemented with Resend using the existing `RESEND_API_KEY` and `MAIL_FROM` configuration.
+Each workspace has one email destination. Connecting or replacing the address creates a
+`pending_verification` destination and a durable verification delivery. An eight-digit code
+expires after 30 minutes, permits ten failed attempts and works once. PostgreSQL stores its
+HMAC digest. The worker derives the code from the random challenge identifier and application
+secret so Celery messages contain identifiers only. Local/test environments display the code
+on the immediate response with `Cache-Control: no-store`.
+
+Verification enables the default app rules. Pending addresses cannot receive tests or reviews.
+Verification emails, tests and reviews use the same PostgreSQL delivery leases, Celery retries
+and dashboard history. Each email uses `delivery-{delivery_id}` as its Resend idempotency key.
+Resend retains these keys for 24 hours, so recovery after that interval can duplicate a message.
+Replacement/disconnect cancels pending deliveries and invalidates the previous code.
+
+Resend reference docs are available at https://resend.com/docs/api-reference/emails/send-email
+and https://resend.com/docs/dashboard/emails/idempotency-keys.
 
 ## Generic Webhook
 
@@ -263,6 +283,34 @@ X-ReviewCourier-Signature: sha256=<HMAC>
 ```
 
 Sign canonical `timestamp + "." + raw_body`.
+
+Each workspace has one generic webhook destination. The dashboard accepts an ASCII HTTPS URL
+on port 443 and generates a 256-bit signing secret. Save the secret from the initial response,
+which uses `Cache-Control: no-store`. The URL and secret are encrypted with the existing
+destination/workspace/type-bound credentials envelope. The dashboard subsequently displays the
+hostname. Disconnect/reconnect replaces the endpoint and generates a fresh signing secret.
+
+`review.created` and `review.updated` events use the stored normalized review snapshot.
+`id` identifies the notification event, `created_at` is UTC, and `data` contains `app` and
+`review`. Tests use `test.notification` and their delivery identifier. JSON bodies are capped
+at 128 KiB. Requests also include `X-ReviewCourier-Delivery-Id`, which stays stable across retries.
+Receivers should compare the HMAC in constant time, reject timestamps outside a five-minute
+window and deduplicate accepted deliveries by that identifier.
+
+Before each send, the worker resolves and validates every returned IP, then connects directly
+to one validated IP while retaining the original hostname for TLS certificate verification and
+SNI. Private, loopback, link-local, multicast, reserved, cloud-metadata and IPv6 transition
+addresses are blocked. Environment proxies are bypassed. Redirects are disabled and response
+bodies are never read. Connections and socket operations time out after five seconds, with a
+20-second Celery soft limit and 25-second hard limit covering the full attempt, including DNS.
+429, 408, network failures and 5xx responses retry through the existing pipeline, up to four
+attempts. Permanent failures or exhausted retries require attention and stop automatic sends
+until a user reconnects or sends a test.
+
+Pause old workers/pollers, apply migration `0008_email_webhook`, then deploy the same updated
+image to web, worker and poller roles before accepting new email/webhook connections.
+Downgrading it removes email/webhook destinations, challenges, rules and associated delivery
+history. Existing Slack/Telegram destinations are preserved.
 
 Custom webhook implementation must satisfy `docs/SECURITY.md` SSRF requirements.
 

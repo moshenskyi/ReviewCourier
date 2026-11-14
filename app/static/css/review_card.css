@@ -34,15 +34,30 @@ body {
   font-weight: 800;
   letter-spacing: .12em;
 }
-h1 { margin: 38px 0 18px; color: #f8fafc; font-size: 42px; line-height: 1.12; }
+h1 {
+  display: -webkit-box;
+  max-height: 94px;
+  margin: 38px 0 18px;
+  overflow: hidden;
+  color: #f8fafc;
+  font-size: 42px;
+  line-height: 1.12;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .stars { color: #fbbf24; font-size: 34px; letter-spacing: 4px; }
 .author { margin-left: 18px; color: #cbd5e1; font-size: 23px; font-weight: 650; }
 .body {
+  display: -webkit-box;
   max-width: 940px;
+  max-height: 157px;
   margin: 24px 0 0;
+  overflow: hidden;
   color: #cbd5e1;
   font-size: 27px;
   line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 .footer {
   position: absolute;
@@ -53,8 +68,15 @@ h1 { margin: 38px 0 18px; color: #f8fafc; font-size: 42px; line-height: 1.12; }
   color: #94a3b8;
   font-size: 18px;
 }
+.footer > div {
+  min-width: 0;
+  padding-right: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .app { color: #e2e8f0; font-weight: 700; }
 .details { margin-left: 11px; }
 .details::before { margin-right: 11px; color: #475569; content: "•"; }
 .details span + span::before { margin: 0 11px; color: #475569; content: "•"; }
-.brand { color: #8b5cf6; font-weight: 800; letter-spacing: .02em; }
+.brand { flex: none; color: #8b5cf6; font-weight: 800; letter-spacing: .02em; }

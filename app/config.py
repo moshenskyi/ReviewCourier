@@ -105,6 +105,8 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
         "TELEGRAM_BOT_TOKEN": os.getenv("TELEGRAM_BOT_TOKEN", ""),
         "TELEGRAM_BOT_USERNAME": os.getenv("TELEGRAM_BOT_USERNAME", ""),
         "TELEGRAM_WEBHOOK_SECRET": os.getenv("TELEGRAM_WEBHOOK_SECRET", ""),
+        "REVIEW_CARD_RENDER_LOCK_SECONDS": int(os.getenv("REVIEW_CARD_RENDER_LOCK_SECONDS", "60")),
+        "REVIEW_CARD_RENDER_WAIT_SECONDS": int(os.getenv("REVIEW_CARD_RENDER_WAIT_SECONDS", "3")),
         "CREDENTIAL_ENCRYPTION_KEYS": os.getenv(
             "CREDENTIAL_ENCRYPTION_KEYS", _LOCAL_ENCRYPTION_KEYS
         ),
@@ -125,6 +127,7 @@ def load_config(profile: str | None = None) -> dict[str, Any]:
     if not database_url.startswith("sqlite"):
         config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
     validate_telegram_config(config)
+    validate_review_card_config(config)
     return config
 
 
@@ -143,6 +146,15 @@ def validate_telegram_config(config: Mapping[str, Any]) -> None:
         or re.fullmatch(r"[A-Za-z0-9_-]{1,256}", webhook_secret) is None
     ):
         raise RuntimeError("TELEGRAM_WEBHOOK_SECRET is invalid.")
+
+
+def validate_review_card_config(config: Mapping[str, Any]) -> None:
+    lock_seconds = config["REVIEW_CARD_RENDER_LOCK_SECONDS"]
+    wait_seconds = config["REVIEW_CARD_RENDER_WAIT_SECONDS"]
+    if not isinstance(lock_seconds, int) or not 30 <= lock_seconds <= 300:
+        raise RuntimeError("REVIEW_CARD_RENDER_LOCK_SECONDS must be between 30 and 300.")
+    if not isinstance(wait_seconds, int) or not 0 <= wait_seconds <= 30:
+        raise RuntimeError("REVIEW_CARD_RENDER_WAIT_SECONDS must be between 0 and 30.")
 
 
 def _normalize_database_url(database_url: str) -> str:
