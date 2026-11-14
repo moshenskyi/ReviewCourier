@@ -14,6 +14,9 @@ Last updated: **2026-11-14**
 **Code status:** The Milestone 5 implementation is complete in the uncommitted working tree.
 Verified email and signed generic webhooks reuse the durable delivery pipeline. Existing
 Milestone 6 review-card changes are retained. Staging/live acceptance remains pending.
+Forgot-password/password-reset implementation is also complete, with migration
+`0009_password_reset` applied to the local Compose database and rebuilt web/worker services
+running. Staging email-link acceptance remains pending.
 
 ### Completed
 
@@ -39,15 +42,31 @@ Milestone 6 review-card changes are retained. Staging/live acceptance remains pe
   runtime and Celery deadlines. The built-in Docker builder recovered the initial registry timeout.
 - [x] Updated vulnerable existing runtime/build/development dependency pins to published fixes.
   Resend remains the existing email provider and no new application dependency was added.
+- [x] Added forgot-password and reset forms, generic email-request confirmations, CSRF and
+  per-IP/per-account rate limits. Reset links expire after 30 minutes and use URL fragments
+  plus a same-origin script to keep tokens out of request URLs, logs and referrers.
+- [x] Added digest-only reset challenges, supersession, atomic single-use consumption and
+  session-version revocation. Existing UUID-only sessions work until the first reset. Email
+  verification status is preserved and password resets return the user to normal login.
+- [x] Reused the existing Resend adapter and Celery infrastructure with identifier-only tasks,
+  stable reset links/idempotency keys, four persisted attempts and stale/sent-task suppression.
+- [x] Verified password reset in Chromium at desktop/mobile widths, including actual CSRF form
+  submissions, controlled email-link navigation, old/new password login, session revocation,
+  replay rejection and token-free request URLs/referrers. PostgreSQL 17 verified competing
+  reset transactions, schema/model agreement and reversible migration with preserved user,
+  password and workspace data. All 154 tests, Ruff, strict Pyright and CSS build pass.
+- [x] Updated the running local Compose app through migrations `0008_email_webhook` and
+  `0009_password_reset`. Verified the visible forgot-password login link and request form
+  through Caddy at desktop/mobile widths, healthy readiness and worker task registration.
 
 ### In progress
 
 - [ ] Deploy the updated image and migrations to staging and complete live Slack, email and
   webhook connect/verify/test/real-review/disconnect acceptance.
+- [ ] Complete forgot-password acceptance using a real staging Resend email link.
 
 ### Not started
 
-- [ ] Forgot-password/password-reset flow before public launch, as planned in `docs/ROADMAP.md`.
 - [ ] Show/hide password on login and registration, as planned in `docs/ROADMAP.md`.
 - [ ] Daily digest.
 - [ ] Billing.
@@ -59,7 +78,8 @@ Milestone 6 review-card changes are retained. Staging/live acceptance remains pe
 
 1. Prepare Railway web, worker and poller roles using `docs/RAILWAY.md`, with poller cron
    `0 17 * * *` UTC. Pause old workers/pollers, apply migrations through `0008_email_webhook`,
-   then deploy the same image to all roles before accepting new destination connections.
+   then apply `0009_password_reset` and deploy the same image to all roles before accepting
+   new destination connections or password-reset requests.
 2. Configure the Slack app callback and complete a live connect/test/review/disconnect pass.
 3. Verify an email destination through the configured Resend sender, deliver a test and a real
    review, inspect history and confirm disconnect stops subsequent sends.
@@ -69,8 +89,8 @@ Milestone 6 review-card changes are retained. Staging/live acceptance remains pe
    the outstanding Telegram review-card opt-in/test/real-review/disable pass.
 6. Complete the full live acceptance path using a real Google Play app and destination.
 7. Start Milestone 7 — Daily digest.
-8. Complete the planned auth follow-ups before public launch, including forgot-password with staging
-   email-link acceptance and show/hide password on login and registration.
+8. Complete forgot-password staging email-link acceptance and the planned show/hide password
+   controls on login and registration before public launch.
 9. Complete Milestone 9 DDoS protection before public launch, including upstream mitigation,
    origin restrictions, shared rate limits, monitoring and bounded staging-load acceptance.
 
@@ -96,6 +116,11 @@ Milestone 6 review-card changes are retained. Staging/live acceptance remains pe
 - Email verification uses an eight-digit, 30-minute code with a ten-attempt ceiling. Only an
   HMAC-SHA-256 digest is stored; local/test profiles may show the code, while production queues
   delivery through Resend and never places the code in a browser session.
+- Password reset reuses the existing email configuration and requires a working Celery worker.
+  Its 30-minute links require JavaScript for fragment-to-form handling. Tokens are derived with
+  domain-separated HMAC from a random issue UUID for repeatable delivery without plaintext
+  persistence. The migration adds a session version defaulting to zero for existing users.
+  Rolling back to the old session loader requires rotating `SECRET_KEY` to retain revocation.
 - The Milestone 1 internal admin is intentionally a skeleton. Access is limited to verified
   addresses in `INTERNAL_ADMIN_EMAILS`; a persistent staff-role model can be added when admin
   workflows require one rather than introducing unused authorization machinery now.
@@ -165,7 +190,8 @@ Milestone 6 review-card changes are retained. Staging/live acceptance remains pe
 
 ## Blockers
 
-Staging/live provider acceptance is pending. It requires the configured provider credentials
+Staging/live provider acceptance, including real password-reset email links, is pending.
+It requires the configured provider credentials
 and a controlled webhook receiver. Validation used controlled provider boundaries, PostgreSQL
 17, Chromium and the production image. Hosted GitHub Actions and real-domain TLS issuance
 remain deployment checks.

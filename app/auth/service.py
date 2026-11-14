@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -12,7 +13,7 @@ from email_validator import EmailNotValidError, validate_email
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.auth.models import EmailVerificationChallenge, User
+from app.auth.models import EmailVerificationChallenge, PasswordResetChallenge, User
 from app.auth.repository import AuthRepository
 from app.clock import utc_now
 from app.workspaces.domain import WorkspaceRole
@@ -33,6 +34,10 @@ class EmailAlreadyRegisteredError(AuthError):
 
 
 class InvalidVerificationCodeError(AuthError):
+    pass
+
+
+class InvalidPasswordResetError(AuthError):
     pass
 
 
@@ -90,8 +95,7 @@ def normalize_email(value: str) -> str:
 def register_account(session: Session, data: RegistrationData) -> User:
     email = normalize_email(data.email)
     workspace_name = " ".join(data.workspace_name.split())
-    if len(data.password) < 12 or len(data.password) > 128:
-        raise InvalidRegistrationError("Password must be between 12 and 128 characters.")
+    validate_password(data.password)
     if not workspace_name or len(workspace_name) > 120:
         raise InvalidRegistrationError("Workspace name must be between 1 and 120 characters.")
 
@@ -133,14 +137,19 @@ def authenticate(session: Session, email_value: str, password: str) -> User | No
 
     auth = AuthRepository(session)
     user = auth.get_user_by_email(email)
+    if user is not None:
+        user = auth.lock_user(user.id)
     stored_hash = user.password_hash if user is not None else None
     if not passwords.verify(stored_hash, password):
+        auth.rollback()
         return None
     if user is None or stored_hash is None:
         return None
     if passwords.needs_rehash(stored_hash):
         user.password_hash = passwords.hash(password)
         auth.commit()
+        # Recheck under lock in case a password reset won the race after the commit.
+        return authenticate(session, email, password)
     return user
 
 
@@ -197,3 +206,60 @@ def verify_email_code(session: Session, user: User, code: str, signing_secret: s
 def _verification_hash(signing_secret: str, user_id: UUID, code: str) -> str:
     message = f"{user_id}:{code}".encode()
     return hmac.new(signing_secret.encode(), message, hashlib.sha256).hexdigest()
+
+
+def validate_password(password: str) -> None:
+    if not 12 <= len(password) <= 128:
+        raise InvalidRegistrationError("Password must be between 12 and 128 characters.")
+
+
+def password_reset_token(signing_secret: str, challenge_id: UUID) -> str:
+    # Regenerate the same pseudorandom token for retries using only the random issue ID.
+    message = f"password-reset:{challenge_id}".encode()
+    return hmac.new(signing_secret.encode(), message, hashlib.sha256).hexdigest()
+
+
+def request_password_reset(session: Session, email_value: str, signing_secret: str) -> UUID:
+    email = normalize_email(email_value)
+    challenge_id = uuid4()
+    auth = AuthRepository(session)
+    user = auth.get_user_by_email(email)
+    if user is None:
+        auth.rollback()
+        return challenge_id
+    user = auth.lock_user(user.id)
+    if user is None:
+        auth.rollback()
+        return challenge_id
+    auth.delete_reset_challenges(user.id)
+    token = password_reset_token(signing_secret, challenge_id)
+    challenge = PasswordResetChallenge()
+    challenge.id = challenge_id
+    challenge.user_id = user.id
+    challenge.token_hash = hashlib.sha256(token.encode()).hexdigest()
+    challenge.expires_at = utc_now() + timedelta(minutes=30)
+    auth.add(challenge)
+    auth.commit()
+    return challenge_id
+
+
+def reset_password(session: Session, token: str, password: str) -> None:
+    validate_password(password)
+    auth = AuthRepository(session)
+    error_message = "This password reset link is invalid or expired. Request a new link."
+    if re.fullmatch(r"[a-f0-9]{64}", token) is None:
+        raise InvalidPasswordResetError(error_message)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    challenge = auth.get_reset_challenge_by_hash(token_hash)
+    if challenge is None:
+        raise InvalidPasswordResetError(error_message)
+    challenge_id, user_id = challenge.id, challenge.user_id
+    password_hash = passwords.hash(password)
+    user = auth.lock_user(user_id)
+    if user is None or not auth.consume_reset_challenge(challenge_id, token_hash):
+        auth.rollback()
+        raise InvalidPasswordResetError(error_message)
+    user.password_hash = password_hash
+    user.session_version += 1
+    auth.delete_reset_challenges(user_id)
+    auth.commit()
