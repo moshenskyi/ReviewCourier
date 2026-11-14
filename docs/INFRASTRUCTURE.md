@@ -26,7 +26,10 @@ The same application image serves `web`, `worker`, and a finite `poller` cron jo
 commands. There is no always-running scheduler process. See `docs/RAILWAY.md` for the production
 service commands and schedule.
 
-Do not create a separate renderer microservice initially; keep Playwright in the worker image and limit renderer concurrency.
+Do not create a separate renderer microservice initially. Playwright stays in the worker image, and
+a short-lived Redis lock permits one Chromium render at a time across worker processes and replicas.
+`REVIEW_CARD_RENDER_LOCK_SECONDS` bounds stale-lock recovery; workers wait at most
+`REVIEW_CARD_RENDER_WAIT_SECONDS` before using the text-only fallback.
 
 ## Network
 

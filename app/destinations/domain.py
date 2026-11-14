@@ -9,9 +9,12 @@ from app.rendering.domain import ReviewCardData
 class DestinationType(StrEnum):
     TELEGRAM = "telegram"
     SLACK = "slack"
+    EMAIL = "email"
+    WEBHOOK = "webhook"
 
 
 class DestinationStatus(StrEnum):
+    PENDING_VERIFICATION = "pending_verification"
     CONNECTED = "connected"
     RETRYING = "retrying"
     NEEDS_ATTENTION = "needs_attention"
@@ -50,6 +53,22 @@ class TelegramMessage:
 class SlackMessage:
     webhook_url: str
     text: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class EmailMessage:
+    email: str
+    subject: str
+    text: str
+    idempotency_key: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class WebhookMessage:
+    url: str
+    signing_secret: str
+    body: bytes
+    delivery_id: UUID
 
 
 @dataclass(frozen=True, slots=True)

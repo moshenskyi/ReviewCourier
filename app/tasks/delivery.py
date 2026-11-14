@@ -7,10 +7,13 @@ from typing import Any, cast
 from uuid import UUID
 
 from celery import Task
+from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 from sqlalchemy.orm import Session
 
 from app.clock import utc_now
+from app.destinations.domain import EmailMessage
+from app.destinations.email import get_email_client
 from app.destinations.errors import (
     DestinationError,
     DestinationRateLimitedError,
@@ -21,12 +24,14 @@ from app.destinations.models import Delivery
 from app.destinations.repository import DeliveryRepository
 from app.destinations.service import (
     prepare_claimed_delivery,
+    prepare_claimed_external_delivery,
     prepare_claimed_slack_delivery,
     record_delivery_failure,
     record_delivery_success,
 )
 from app.destinations.slack import get_slack_client
 from app.destinations.telegram import get_telegram_client
+from app.destinations.webhook import get_webhook_client
 from app.extensions import get_db_session
 from app.providers.service import credential_cipher_from_config
 from app.rendering.review_card import ReviewCardRenderError, get_review_card_renderer
@@ -48,7 +53,12 @@ def schedule_due_deliveries() -> int:
     for claim in claims:
         try:
             destination_type = repository.get_type_for_delivery(claim.delivery_id)
-            task = deliver_slack if destination_type == "slack" else deliver_telegram
+            task = {
+                "telegram": deliver_telegram,
+                "slack": deliver_slack,
+                "email": deliver_external,
+                "webhook": deliver_external,
+            }[destination_type or ""]
             cast(Any, task).apply_async(args=(str(claim.delivery_id), str(claim.lease_token)))
         except Exception:
             repository.release_claim(claim.delivery_id, claim.lease_token)
@@ -97,7 +107,7 @@ def deliver_telegram(task: Task, delivery_id_value: str, lease_token_value: str)
                 result = telegram.send_photo(
                     message.chat_id,
                     photo,
-                    "ReviewCourier test preview · Sample review data",
+                    message.text,
                 )
     except CredentialEncryptionError:
         error = PermanentDestinationError(
@@ -167,6 +177,57 @@ def deliver_slack(task: Task, delivery_id_value: str, lease_token_value: str) ->
         lease_token,
         result.provider_message_id,
         now=utc_now(),
+    )
+    return {"status": "delivered"}
+
+
+@celery_app.task(
+    bind=True,
+    name="app.tasks.delivery.deliver_external",
+    max_retries=_MAX_ATTEMPTS - 1,
+    soft_time_limit=20,
+    time_limit=25,
+    ignore_result=True,
+)
+def deliver_external(task: Task, delivery_id_value: str, lease_token_value: str) -> dict[str, str]:
+    delivery_id = UUID(delivery_id_value)
+    lease_token = UUID(lease_token_value)
+    session = get_db_session()
+    now = utc_now()
+    try:
+        message = prepare_claimed_external_delivery(
+            session,
+            delivery_id,
+            lease_token,
+            credential_cipher_from_config(current_app.config),
+            cast(str, current_app.config["SECRET_KEY"]),
+            now=now,
+        )
+        if message is None:
+            return {"status": "stale"}
+        if isinstance(message, EmailMessage):
+            result = get_email_client(current_app).send(message)
+        else:
+            result = get_webhook_client(current_app).send(message)
+    except (CredentialEncryptionError, DestinationError, SoftTimeLimitExceeded) as error:
+        if isinstance(error, CredentialEncryptionError):
+            failure = PermanentDestinationError(
+                "Stored destination configuration could not be read.",
+                code="credential_decryption_failed",
+            )
+        elif isinstance(error, SoftTimeLimitExceeded):
+            failure = TransientDestinationError("Delivery timed out.", code="delivery_timeout")
+        else:
+            failure = error
+        retry_in = _retry_delay(session, delivery_id, failure)
+        record_delivery_failure(
+            session, delivery_id, lease_token, failure, now=utc_now(), retry_in=retry_in
+        )
+        if retry_in is None:
+            return {"status": "failed"}
+        raise task.retry(exc=failure, countdown=retry_in.total_seconds()) from None
+    record_delivery_success(
+        session, delivery_id, lease_token, result.provider_message_id, now=utc_now()
     )
     return {"status": "delivered"}
 

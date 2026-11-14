@@ -182,6 +182,14 @@ Before public launch, custom webhook delivery must:
 
 Do not allow arbitrary custom ports unless there is a product reason.
 
+The generic webhook adapter validates all DNS answers per attempt and pins the TCP connection
+to a validated public IP, while preserving the hostname for verified TLS/SNI. It excludes IPv6
+transition ranges and Azure's platform address in addition to non-global IP ranges. It uses
+direct connections, fixed port 443, five-second socket timeouts and zero response-body reads.
+The delivery task has a 20-second soft limit and a 25-second hard limit, including DNS lookup.
+Redirect responses fail without another request. Four persisted attempts bound automatic
+failure retries, after which the destination needs attention.
+
 ## 9. Incoming webhook security
 
 For Telegram/billing/etc.:

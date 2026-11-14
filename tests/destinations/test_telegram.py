@@ -30,13 +30,14 @@ from app.destinations.service import (
     issue_telegram_connect_code,
     prepare_claimed_delivery,
     record_delivery_success,
+    set_review_card_enabled,
 )
 from app.destinations.telegram import TelegramClient, set_telegram_client
 from app.extensions import db, get_db_session
 from app.providers.domain import ProviderType
 from app.providers.service import connect_google_play, credential_cipher_from_config
 from app.rendering.domain import ReviewCardData
-from app.rendering.review_card import set_review_card_renderer
+from app.rendering.review_card import ReviewCardRenderError, set_review_card_renderer
 from app.tasks.delivery import deliver_telegram
 from app.workspaces.models import Workspace
 
@@ -125,6 +126,7 @@ def test_connect_code_binds_encrypted_chat_and_creates_default_rule(
         destination = db.session.scalar(db.select(Destination))
         assert destination is not None
         assert destination.label == "App Team"
+        assert destination.review_card_enabled is False
         assert destination.encrypted_config is not None
         assert b"-1001234567890" not in destination.encrypted_config
         assert decrypt_telegram_config(destination, cipher).chat_id == "-1001234567890"
@@ -153,6 +155,7 @@ def test_delivery_claim_sends_test_and_records_provider_message_id(
         issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
         cipher = credential_cipher_from_config(app.config)
         connect_telegram_from_update(get_db_session(), _update(issue.code), "secret", cipher)
+        set_review_card_enabled(get_db_session(), workspace.id, enabled=True)
         now = datetime.now(UTC)
         claim = DeliveryRepository(get_db_session()).claim_due(
             now, limit=10, lease_duration=timedelta(minutes=5)
@@ -201,6 +204,7 @@ def test_delivery_task_calls_telegram_and_completes_claim(app: Flask, signup: Si
         requested_paths.append(request.url.path)
         assert request.headers["content-type"].startswith("multipart/form-data; boundary=")
         assert b"reviewcourier-test.png" in request.content
+        assert b"New Google Play review" in request.content
         return httpx.Response(200, json={"ok": True, "result": {"message_id": 88}})
 
     with app.app_context():
@@ -208,6 +212,7 @@ def test_delivery_task_calls_telegram_and_completes_claim(app: Flask, signup: Si
         issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
         cipher = credential_cipher_from_config(app.config)
         connect_telegram_from_update(get_db_session(), _update(issue.code), "secret", cipher)
+        set_review_card_enabled(get_db_session(), workspace.id, enabled=True)
         claim = DeliveryRepository(get_db_session()).claim_due(
             datetime.now(UTC), limit=1, lease_duration=timedelta(minutes=5)
         )[0]
@@ -229,6 +234,87 @@ def test_delivery_task_calls_telegram_and_completes_claim(app: Flask, signup: Si
         assert delivery.status == DeliveryStatus.DELIVERED.value
         assert delivery.provider_message_id == "88"
         assert requested_paths == ["/sendPhoto"]
+
+
+def test_delivery_task_falls_back_to_searchable_text_when_rendering_fails(
+    app: Flask, signup: Signup
+) -> None:
+    captured: dict[str, object] = {}
+
+    class FailingRenderer:
+        def render_png(self, card: ReviewCardData) -> bytes:
+            assert card.is_test
+            raise ReviewCardRenderError("renderer unavailable")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/sendMessage"
+        captured.update(cast(dict[str, object], json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 89}})
+
+    with app.app_context():
+        workspace = _verified_workspace(app, signup)
+        issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
+        cipher = credential_cipher_from_config(app.config)
+        connect_telegram_from_update(get_db_session(), _update(issue.code), "secret", cipher)
+        set_review_card_enabled(get_db_session(), workspace.id, enabled=True)
+        claim = DeliveryRepository(get_db_session()).claim_due(
+            datetime.now(UTC), limit=1, lease_duration=timedelta(minutes=5)
+        )[0]
+        set_telegram_client(
+            app,
+            TelegramClient(
+                "unused",
+                httpx.Client(
+                    base_url="https://api.telegram.test",
+                    transport=httpx.MockTransport(handler),
+                ),
+            ),
+        )
+        set_review_card_renderer(app, FailingRenderer())
+
+        result = cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token))
+
+        assert result == {"status": "delivered"}
+        assert captured["text"] == (
+            "New Google Play review\n"
+            "Example App\n"
+            "★★★★★ · Alex Morgan\n"
+            "2.4.1 · en-US\n\n"
+            "Really useful update\n\n"
+            "The latest version feels faster, and notifications make it much easier "
+            "to keep up with feedback.\n\n"
+            "Test notification from ReviewCourier — no real review was used."
+        )
+
+
+def test_review_card_setting_is_tenant_scoped_and_visible(
+    app: Flask, client: FlaskClient, signup: Signup
+) -> None:
+    with app.app_context():
+        workspace = _verified_workspace(app, signup)
+        issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
+        connect_telegram_from_update(
+            get_db_session(),
+            _update(issue.code),
+            "secret",
+            credential_cipher_from_config(app.config),
+        )
+        workspace_id = workspace.id
+
+    response = client.post(
+        "/dashboard/destinations/telegram/review-card",
+        data={"enabled": "1"},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert "Telegram review cards enabled." in response.text
+    assert "Disable cards" in response.text
+    with app.app_context():
+        destination = db.session.scalar(db.select(Destination))
+        assert destination is not None
+        assert destination.workspace_id == workspace_id
+        assert destination.review_card_enabled is True
 
 
 def test_disconnect_wipes_config_and_cancels_pending_delivery(app: Flask, signup: Signup) -> None:

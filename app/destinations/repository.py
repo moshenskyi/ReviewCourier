@@ -22,13 +22,16 @@ class DestinationRepository:
     def get_telegram_for_workspace(self, workspace_id: UUID) -> Destination | None:
         return self.get_for_workspace(workspace_id, "telegram")
 
-    def get_for_workspace(self, workspace_id: UUID, destination_type: str) -> Destination | None:
-        return self._session.scalar(
-            select(Destination).where(
-                Destination.workspace_id == workspace_id,
-                Destination.type == destination_type,
-            )
+    def get_for_workspace(
+        self, workspace_id: UUID, destination_type: str, *, for_update: bool = False
+    ) -> Destination | None:
+        statement = select(Destination).where(
+            Destination.workspace_id == workspace_id,
+            Destination.type == destination_type,
         )
+        if for_update:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        return self._session.scalar(statement)
 
     def list_for_workspace(self, workspace_id: UUID) -> list[Destination]:
         return list(
@@ -123,7 +126,13 @@ class DeliveryRepository:
                 select(Delivery)
                 .join(Destination)
                 .where(
-                    Destination.status.in_(("connected", "retrying")),
+                    or_(
+                        Destination.status.in_(("connected", "retrying")),
+                        and_(
+                            Destination.status == "pending_verification",
+                            Delivery.email_verification_id.is_not(None),
+                        ),
+                    ),
                     or_(
                         and_(
                             Delivery.status.in_(("queued", "retrying")),
@@ -147,21 +156,27 @@ class DeliveryRepository:
         claims: list[DeliveryClaim] = []
         for delivery in due:
             lease_token = uuid4()
+            if delivery.status == DeliveryStatus.SENDING.value:
+                delivery.status = DeliveryStatus.QUEUED.value
             delivery.lease_token = lease_token
             delivery.lease_expires_at = now + lease_duration
             claims.append(DeliveryClaim(delivery.id, lease_token))
         self._session.commit()
         return claims
 
-    def get_claimed(self, delivery_id: UUID, lease_token: UUID) -> Delivery | None:
-        return self._session.scalar(
-            select(Delivery)
-            .options(
-                joinedload(Delivery.destination),
-                joinedload(Delivery.event).joinedload(NotificationEvent.app),
+    def get_claimed(
+        self, delivery_id: UUID, lease_token: UUID, *, for_update: bool = False
+    ) -> Delivery | None:
+        statement = select(Delivery)
+        statement = statement.options(
+            joinedload(Delivery.destination),
+            joinedload(Delivery.event).joinedload(NotificationEvent.app),
+        ).where(Delivery.id == delivery_id, Delivery.lease_token == lease_token)
+        if for_update:
+            statement = statement.with_for_update(of=Delivery).execution_options(
+                populate_existing=True
             )
-            .where(Delivery.id == delivery_id, Delivery.lease_token == lease_token)
-        )
+        return self._session.scalar(statement)
 
     def release_claim(self, delivery_id: UUID, lease_token: UUID) -> bool:
         delivery = self._session.scalar(

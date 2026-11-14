@@ -102,3 +102,16 @@ class SlackDestinationConfig(BaseModel):
         pattern=r"^https://hooks\.slack(?:-gov)?\.com/services/[A-Za-z0-9/_-]+$",
     )
     channel_id: str = Field(min_length=1, max_length=64)
+
+
+class EmailDestinationConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=320)
+
+
+class WebhookDestinationConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(min_length=1, max_length=2048)
+    signing_secret: str = Field(min_length=32, max_length=128)
