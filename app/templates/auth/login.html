@@ -13,6 +13,7 @@
         {{ field(form.password, autocomplete="current-password") }}
         {{ form.submit(class="w-full rounded-xl bg-violet-500 px-4 py-3 font-semibold text-white hover:bg-violet-400") }}
       </form>
+      <p class="mt-4 text-center text-sm"><a class="text-violet-300 hover:text-violet-200" href="{{ url_for('auth.forgot_password') }}">Forgot password?</a></p>
       <p class="mt-6 text-center text-sm text-slate-400">New here? <a class="text-violet-300 hover:text-violet-200" href="{{ url_for('auth.signup') }}">Create an account</a></p>
     </section>
   </main>

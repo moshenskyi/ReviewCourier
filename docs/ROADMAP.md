@@ -19,9 +19,10 @@
 - Basic dashboard nav.
 - Internal admin skeleton.
 
-### Planned auth follow-up — Forgot password
+### Auth follow-up — Forgot password
 
-Complete before public launch.
+Implemented with migration `0009_password_reset`. Staging email-link acceptance remains
+required before public launch.
 
 - Add a “Forgot password?” link on login, an email request form and a new-password form.
   Show the same confirmation for registered and unknown addresses.
