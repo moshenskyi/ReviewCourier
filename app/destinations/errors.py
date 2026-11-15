@@ -26,3 +26,7 @@ class PermanentDestinationError(DestinationError):
 
 class DestinationNeedsAttentionError(PermanentDestinationError):
     default_code = "destination_needs_attention"
+
+
+class DestinationImageRejectedError(PermanentDestinationError):
+    default_code = "telegram_photo_rejected"

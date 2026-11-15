@@ -105,6 +105,27 @@ Password-reset tokens must:
 - expire;
 - never be stored in plaintext when a hash is sufficient.
 
+Password reset uses a 30-minute challenge with a SHA-256 token digest and one active
+challenge per user. A domain-separated HMAC of a random challenge UUID produces the same
+pseudorandom token for email retries. PostgreSQL and Celery store the digest and issue ID,
+respectively. The worker uses the configured `PUBLIC_BASE_URL` and the existing Resend
+adapter, with a stable idempotency key and at most four persisted attempts. Expired,
+superseded, consumed and already-sent challenges are skipped.
+
+Reset links carry the token in a URL fragment. A same-origin script clears the fragment and
+places the token in the CSRF-protected form body. Opening a reset link requires JavaScript.
+Reset pages use `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Request forms
+return the same confirmation for known and unknown accounts and enqueue only an issue UUID.
+Redis-backed limits allow five requests per IP per hour, three per normalized email per hour
+and ten reset submissions per IP per minute. Email limit keys are HMAC digests.
+
+Reset issuance, consumption and login verification serialize through the user row. Password
+updates and challenge consumption commit together. Successful resets increment the user's
+session version, revoke older login/remember identities and preserve email-verification status.
+Existing UUID-only sessions remain valid at version zero. Migration `0009_password_reset`
+preserves users and passwords on rollback. A deployment rolling back to the older session
+loader must rotate `SECRET_KEY` to preserve session revocation.
+
 ## 5. OAuth security
 
 For Google/Slack:
@@ -181,6 +202,14 @@ Before public launch, custom webhook delivery must:
 - rate-limit repeated failures.
 
 Do not allow arbitrary custom ports unless there is a product reason.
+
+The generic webhook adapter validates all DNS answers per attempt and pins the TCP connection
+to a validated public IP, while preserving the hostname for verified TLS/SNI. It excludes IPv6
+transition ranges and Azure's platform address in addition to non-global IP ranges. It uses
+direct connections, fixed port 443, five-second socket timeouts and zero response-body reads.
+The delivery task has a 20-second soft limit and a 25-second hard limit, including DNS lookup.
+Redirect responses fail without another request. Four persisted attempts bound automatic
+failure retries, after which the destination needs attention.
 
 ## 9. Incoming webhook security
 

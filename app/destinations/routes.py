@@ -5,7 +5,17 @@ import hmac
 from typing import Any, cast
 
 from authlib.integrations.base_client.errors import OAuthError
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import (
+    Blueprint,
+    abort,
+    current_app,
+    flash,
+    make_response,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
 from flask.typing import ResponseReturnValue
 from flask_login import current_user, login_required
 from pydantic import ValidationError
@@ -17,12 +27,15 @@ from app.destinations.errors import DestinationError
 from app.destinations.repository import DeliveryRepository, DestinationRepository
 from app.destinations.schemas import TelegramUpdate
 from app.destinations.service import (
+    connect_email,
     connect_slack,
     connect_telegram_from_update,
+    connect_webhook,
     disconnect_destination,
     disconnect_telegram,
     issue_telegram_connect_code,
     queue_test_delivery,
+    verify_destination_email,
 )
 from app.destinations.slack_oauth import get_slack_oauth
 from app.extensions import csrf, get_db_session, limiter
@@ -213,7 +226,129 @@ def telegram_webhook() -> ResponseReturnValue:
     return "", 204
 
 
-def _render_index(workspace: Workspace, *, connect_issue: object | None = None) -> str:
+@destinations.post("/dashboard/destinations/email/connect")
+@login_required
+@limiter.limit("5 per hour")
+def create_email_destination() -> ResponseReturnValue:
+    context = _context()
+    if context is None:
+        return redirect(url_for("auth.verify_email"))
+    _, workspace = context
+    try:
+        issue = connect_email(
+            get_db_session(),
+            workspace.id,
+            request.form.get("email", ""),
+            credential_cipher_from_config(current_app.config),
+            cast(str, current_app.config["SECRET_KEY"]),
+        )
+    except (DestinationError, CredentialEncryptionError) as error:
+        message = (
+            str(error) if isinstance(error, DestinationError) else "Email could not be connected."
+        )
+        flash(message, "error")
+    else:
+        flash("Verify the destination email before receiving reviews.", "success")
+        if current_app.config["EXPOSE_VERIFICATION_CODE"]:
+            response = make_response(_render_index(workspace, email_code=issue.code))
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        _kick_delivery_scheduler()
+    return redirect(url_for("destinations.index"))
+
+
+@destinations.post("/dashboard/destinations/email/verify")
+@login_required
+@limiter.limit("10 per hour")
+def verify_email_destination() -> ResponseReturnValue:
+    context = _context()
+    if context is None:
+        return redirect(url_for("auth.verify_email"))
+    _, workspace = context
+    try:
+        verify_destination_email(
+            get_db_session(),
+            workspace.id,
+            request.form.get("code", ""),
+            cast(str, current_app.config["SECRET_KEY"]),
+        )
+    except DestinationError as error:
+        flash(str(error), "error")
+    else:
+        flash("Email destination verified. You can now send a test notification.", "success")
+    return redirect(url_for("destinations.index"))
+
+
+@destinations.post("/dashboard/destinations/webhook/connect")
+@login_required
+@limiter.limit("5 per hour")
+def create_webhook_destination() -> ResponseReturnValue:
+    context = _context()
+    if context is None:
+        return redirect(url_for("auth.verify_email"))
+    _, workspace = context
+    try:
+        secret = connect_webhook(
+            get_db_session(),
+            workspace.id,
+            request.form.get("url", ""),
+            credential_cipher_from_config(current_app.config),
+        )
+    except (DestinationError, CredentialEncryptionError) as error:
+        message = (
+            str(error) if isinstance(error, DestinationError) else "Webhook could not be connected."
+        )
+        flash(message, "error")
+        return redirect(url_for("destinations.index"))
+    response = make_response(_render_index(workspace, webhook_secret=secret))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@destinations.post("/dashboard/destinations/<destination_type>/test")
+@login_required
+@limiter.limit("5 per minute")
+def test_external_destination(destination_type: str) -> ResponseReturnValue:
+    if destination_type not in {"email", "webhook"}:
+        abort(404)
+    context = _context()
+    if context is None:
+        return redirect(url_for("auth.verify_email"))
+    _, workspace = context
+    try:
+        queue_test_delivery(get_db_session(), workspace.id, DestinationType(destination_type))
+    except DestinationError as error:
+        flash(str(error), "error")
+    else:
+        _kick_delivery_scheduler()
+        flash(f"Test notification queued for {destination_type.title()}.", "success")
+    return redirect(url_for("destinations.index"))
+
+
+@destinations.post("/dashboard/destinations/<destination_type>/disconnect")
+@login_required
+@limiter.limit("5 per hour")
+def disconnect_external_destination(destination_type: str) -> ResponseReturnValue:
+    if destination_type not in {"email", "webhook"}:
+        abort(404)
+    context = _context()
+    if context is None:
+        return redirect(url_for("auth.verify_email"))
+    _, workspace = context
+    disconnect_destination(get_db_session(), workspace.id, DestinationType(destination_type))
+    flash(
+        f"{destination_type.title()} disconnected and its stored configuration deleted.", "success"
+    )
+    return redirect(url_for("destinations.index"))
+
+
+def _render_index(
+    workspace: Workspace,
+    *,
+    connect_issue: object | None = None,
+    email_code: str | None = None,
+    webhook_secret: str | None = None,
+) -> str:
     repository = DestinationRepository(get_db_session())
     telegram = repository.get_telegram_for_workspace(workspace.id)
     slack = repository.get_for_workspace(workspace.id, DestinationType.SLACK.value)
@@ -221,12 +356,21 @@ def _render_index(workspace: Workspace, *, connect_issue: object | None = None) 
         telegram = None
     if slack is not None and slack.status == DestinationStatus.DISCONNECTED.value:
         slack = None
+    external_destinations = {
+        kind: destination
+        for kind in ("email", "webhook")
+        if (destination := repository.get_for_workspace(workspace.id, kind)) is not None
+        and destination.status != DestinationStatus.DISCONNECTED.value
+    }
     username = cast(str, current_app.config["TELEGRAM_BOT_USERNAME"]).lstrip("@")
     return render_template(
         "destinations/index.html",
         workspace=workspace,
         telegram=telegram,
         slack=slack,
+        external_destinations=external_destinations,
+        email_code=email_code,
+        webhook_secret=webhook_secret,
         connect_issue=connect_issue,
         telegram_username=username,
         telegram_configured=_telegram_configured(),

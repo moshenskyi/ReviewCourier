@@ -6,12 +6,12 @@ CacheControl[filecache]==0.14.4
 charset-normalizer==3.5.1
 cyclonedx-python-lib==9.1.0
 defusedxml==0.7.1
-filelock==3.32.6
+filelock==4.2.1
 iniconfig==2.3.0
 license-expression==30.4.4
 markdown-it-py==4.2.0
 mdurl==0.1.2
-msgpack==1.2.2
+msgpack==1.2.3
 nodeenv==1.10.0
 packageurl-python==0.17.6
 pip-api==0.0.35
@@ -29,4 +29,4 @@ rich==15.0.0
 ruff==0.16.6
 sortedcontainers==2.4.0
 toml==0.10.2
-urllib3==2.7.0
+urllib3==2.8.0

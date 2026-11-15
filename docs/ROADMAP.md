@@ -1,5 +1,8 @@
 # Roadmap
 
+The first release prioritizes validation and release readiness for the existing individual-review
+delivery path. Daily digest is scheduled after the first release.
+
 ## Milestone 0 — Bootstrap
 
 - Flask app factory.
@@ -18,6 +21,39 @@
 - Signup/login/verification.
 - Basic dashboard nav.
 - Internal admin skeleton.
+
+### Auth follow-up — Forgot password
+
+Implemented with migration `0009_password_reset`. Staging email-link acceptance remains
+required before public launch.
+
+- Add a “Forgot password?” link on login, an email request form and a new-password form.
+  Show the same confirmation for registered and unknown addresses.
+- Reuse the auth module and existing Resend/Celery email infrastructure. Queue email outside
+  the web request with bounded retries and idempotent delivery. Build reset links from the
+  configured public base URL.
+- Persist short-lived, cryptographically random, single-use reset challenges in PostgreSQL,
+  storing only a token digest. A new request invalidates earlier challenges. Consume the
+  challenge and update the password atomically so concurrent submissions cannot reuse it.
+- Apply CSRF protection, per-IP and per-account rate limits, the existing password policy and
+  Argon2id hashing. Keep reset tokens out of logs, broker arguments and referrer headers.
+- After success, invalidate existing login sessions and remaining reset challenges, then return
+  the user to login. Preserve the account's email-verification status.
+- Include the migration and tests for request/reset success, generic unknown-email responses,
+  invalid/expired/reused/superseded tokens, concurrent submission, password validation, CSRF,
+  rate limits, email retries and session invalidation. Verify the old password fails and the
+  new password succeeds through normal login, then exercise the email-link flow in staging.
+
+### Planned auth follow-up — Show password
+
+- Add “Show password” / “Hide password” controls to the login password field and both
+  registration password fields, reusing the existing auth field template.
+- Keep each field masked by default and toggle its visibility only on explicit user action,
+  preserving its value, focus and autocomplete behavior.
+- Use accessible non-submit buttons with clear labels, keyboard support, visible focus and
+  screen-reader state. Keep the forms usable with JavaScript disabled.
+- Add browser coverage for default masking, independent show/hide toggles, keyboard interaction,
+  retained values and normal form submission. Verify mobile layout and password-manager autofill.
 
 ## Milestone 2 — Google Play
 
@@ -59,16 +95,55 @@ This milestone must complete the first end-to-end customer value path.
 
 - Jinja HTML/CSS;
 - Playwright;
-- optional card attachment;
+- card attachments for Telegram individual-review and test notifications;
 - renderer concurrency limit;
-- graceful text-only fallback.
+- best-effort rendering with prompt text-only fallback when rendering is unavailable;
+- delivery history that distinguishes card delivery from text fallback.
 
-## Milestone 7 — Daily digest
+### Agreed delivery behavior
 
-- timezone;
-- aggregation;
-- digest scheduling;
-- digest template.
+Implemented with migration `0010_card_delivery_outcomes`. Automated tests and production-runtime
+checks cover the behavior below. Live Telegram delivery and phone-readability acceptance remain
+pending.
+
+- Telegram automatically attempts a card for each individual-review and test notification.
+  Card delivery is the standard presentation and has no customer-controlled enable/disable toggle.
+  This applies to existing destinations, including those with the old card setting disabled.
+- Send one image per review with an empty caption. Include the complete review and its details
+  inside the image.
+- Keep one consistent card design and width, with height adapting to fit the full review at a
+  readable font size. Include app name, rating, author, date, title and available version/language
+  metadata. Verify multilingual readability.
+- Bound image dimensions and rendering resources. Content that exceeds the rendering limits
+  uses one text-fallback message.
+- Edited-review cards explicitly display “Edited review” and the latest review-change date.
+- When Telegram explicitly rejects the image format or size, switch that delivery to text
+  fallback. Rate limits, access failures and network errors follow the existing delivery-error
+  and bounded-retry rules.
+- Keep fallback delivery to one text message. If the review exceeds that message's capacity,
+  send a clearly marked excerpt and retain the complete review in storage.
+- Record image delivery or text fallback with a sanitized fallback reason in delivery history.
+  A successful text fallback counts as a delivered review.
+
+### Acceptance checks
+
+- Existing and new Telegram destinations automatically deliver caption-free cards through the
+  normal test and real-review entry points, including destinations with the old setting disabled.
+- Render short and 500-character reviews, title/body combinations, multiline text, long words,
+  CJK, right-to-left text and emoji. Verify complete readable text and bounded image dimensions
+  using the production Chromium runtime.
+- Edited-review cards show the correct label, event-snapshot content and latest review-change
+  date. Missing optional metadata is handled gracefully.
+- Exercise concurrent rendering, a busy renderer, Redis failure, browser failure, oversized
+  content, invalid PNGs and explicit image-upload rejection. Each fallback records its reason
+  and produces one bounded text message with visible truncation when required.
+- Verify retry and claim recovery, duplicate-task suppression, workspace isolation, disconnect
+  behavior and migration/rollback safety. Cover recovery after Telegram acceptance and before
+  the success commit, and document the remaining duplicate-delivery risk.
+- Verify untrusted review text stays escaped, browser resources remain bounded and generated
+  images remain transient worker data.
+- Complete live Telegram test, new-review, edited-review and forced-text-fallback acceptance,
+  checking actual phone readability and matching delivery-history outcomes.
 
 ## Milestone 8 — Billing
 
@@ -82,13 +157,44 @@ This milestone must complete the first end-to-end customer value path.
 
 - deletion/retention;
 - backups and restore test;
-- rate limiting;
+- DDoS protection and abuse rate limiting.
 - security review;
 - legal pages;
 - monitoring;
 - load test.
 
+### DDoS protection
+
+Complete before public launch.
+
+- Select and configure managed upstream protection for volumetric attacks and HTTP floods,
+  including web application firewall rules. Document provider coverage, limits and cost.
+- Route public traffic through the protected edge and restrict direct origin access, including
+  hosting-provider URLs. Validate the trusted proxy chain and client-IP headers to prevent
+  spoofing or bypassing rate limits.
+- Extend the existing Redis-backed limiter with shared global, per-IP and appropriate
+  per-account/workspace limits for the routes in `docs/SECURITY.md` section 10, including signup.
+  Define safe behavior during limiter outages and return `429` with retry guidance when limited.
+- Enforce request-size, connection-timeout and concurrency limits at ingress, plus bounded
+  web/worker resources and database/queue capacity. Keep OAuth callbacks and authenticated
+  provider webhooks working with narrowly scoped edge rules and durable webhook acceptance.
+- Monitor blocked requests, error rates, latency, resource saturation and queue depth. Add
+  actionable alerts and an incident runbook for mitigation, recovery and cost control.
+- Verify with controlled, bounded load tests in an isolated staging environment. Cover shared
+  limits across web processes, forged forwarding headers, direct-origin bypass, oversized/slow
+  requests, limiter outages and recovery. Record tested capacity and remaining protection limits,
+  and verify legitimate login, OAuth and webhook flows remain usable at the tested load.
+
 ## Post-MVP
+
+### Milestone 7 — Daily digest
+
+Deferred until after the first release.
+
+- timezone;
+- aggregation;
+- digest scheduling;
+- digest template.
 
 ### V1.1
 
