@@ -33,12 +33,13 @@ Sections:
 2. Integrations.
 3. How it works.
 4. Review-card preview.
-5. Daily digest preview.
-6. Filters.
-7. Pricing.
-8. Security/permissions.
-9. FAQ.
-10. Footer/legal.
+5. Filters.
+6. Pricing.
+7. Security/permissions.
+8. FAQ.
+9. Footer/legal.
+
+Add a daily digest preview after the feature ships following the first release.
 
 ## Onboarding wizard
 
@@ -104,12 +105,11 @@ Slack
 
 ## Delivery settings
 
-```text
-Frequency
-(•) Daily digest
-( ) Hourly          PRO
-( ) Every 15 min    PRO
+The first release sends one message per matching new or edited review after polling.
+The delivery-rule controls below are planned. Daily digest selection, digest time and timezone
+controls are deferred until after the first release.
 
+```text
 Ratings
 [x] 1★
 [x] 2★
@@ -118,12 +118,6 @@ Ratings
 [x] 5★
 
 [x] Notify about edited reviews
-
-Digest time
-[ 09:00 ]
-
-Timezone
-[ Europe/Kyiv ▼ ]
 ```
 
 ## Dashboard navigation
@@ -183,29 +177,36 @@ Detail page may show sanitized payload/error metadata, never secrets.
 
 ## Review card
 
-Image rendering is optional.
+Telegram's Milestone 6 presentation is one review-card image per individual-review or test
+notification, with an empty caption. Cards contain the full review and its identifying details.
+Use a consistent width and adapt the height to keep the full review readable. Show “Edited review”
+and the latest review-change date for edited-review notifications.
 
-Example:
+Card delivery is best effort. Rendering failures and content beyond bounded image dimensions use
+one readable text-fallback message. Explicit image-format or size rejection also falls back to
+text. If the review exceeds one text message, show a clearly marked excerpt. Delivery history
+distinguishes image delivery from text fallback with a sanitized reason and treats successful
+fallback as delivered. Live Telegram delivery and phone-readability acceptance remain pending.
+
+### Example card
 
 ```text
 ┌──────────────────────────────────────┐
-│ Great customer service      9/5/2026 │
+│ Example App              14 Nov 2026 │
+│ Great customer service               │
 │                                      │
 │ ★★★★★  KDDid22                       │
 │                                      │
-│ Android | Version 2.4.1 | USA        │
+│ Android | Version 2.4.1 | en-US      │
 │                                      │
-│ I had an excellent experience...    │
+│ I had an excellent experience.       │
 └──────────────────────────────────────┘
 ```
 
-Use:
+Render with HTML/CSS, Jinja2 and a Playwright screenshot.
 
-- HTML/CSS;
-- Jinja2;
-- Playwright screenshot.
-
-Always accompany/retain searchable accessible text.
+Image-only Telegram deliveries have reduced review-text searchability and screen-reader access.
+The complete review remains stored, and text-fallback deliveries provide readable review text.
 
 ## Empty states
 

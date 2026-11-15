@@ -73,7 +73,9 @@ Domain code depends on `BillingProvider`, not vendor SDK types.
 
 Use a transactional provider via abstraction. Do not run a public SMTP server.
 
-Candidate providers: Resend/Postmark/SES. Select one at implementation time based on current pricing/deliverability and record the choice in `PROGRESS.md`.
+Resend handles account verification, destination verification and review notifications through
+HTTP adapters. Destination delivery uses the existing durable queue and provider idempotency
+keys. It reuses `RESEND_API_KEY` and `MAIL_FROM`.
 
 ## Quality
 

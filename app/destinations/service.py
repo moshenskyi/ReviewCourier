@@ -1,7 +1,9 @@
 import hashlib
 import hmac
+import json
 import secrets
 from collections.abc import Mapping
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import cast
 from uuid import UUID, uuid4
@@ -11,29 +13,42 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.apps.models import MobileApp
+from app.auth.service import InvalidRegistrationError, normalize_email
 from app.clock import utc_now
 from app.destinations.domain import (
     ConnectCodeIssue,
     DeliveryStatus,
     DestinationStatus,
     DestinationType,
+    EmailMessage,
     SlackMessage,
     TelegramConnectResult,
     TelegramMessage,
+    WebhookMessage,
 )
-from app.destinations.errors import DestinationError
-from app.destinations.models import AppDestinationRule, Delivery, Destination, TelegramConnectCode
+from app.destinations.errors import DestinationError, PermanentDestinationError
+from app.destinations.models import (
+    AppDestinationRule,
+    Delivery,
+    Destination,
+    DestinationEmailChallenge,
+    TelegramConnectCode,
+)
 from app.destinations.repository import DeliveryRepository, DestinationRepository
 from app.destinations.schemas import (
+    EmailDestinationConfig,
     SlackDestinationConfig,
     SlackOAuthResponse,
     TelegramChat,
     TelegramDestinationConfig,
     TelegramUpdate,
+    WebhookDestinationConfig,
 )
-from app.rendering.domain import ReviewCardData
+from app.destinations.webhook import validate_webhook_url
+from app.rendering.domain import CardFallbackReason, ReviewCardData
 from app.reviews.models import NotificationEvent
 from app.security.credentials import CredentialCipher, CredentialEncryptionError
+from app.workspaces.models import Workspace
 
 _CONNECT_CODE_LIFETIME = timedelta(minutes=15)
 _MAX_TELEGRAM_TEXT = 4096
@@ -131,7 +146,9 @@ def disconnect_destination(
     session: Session, workspace_id: UUID, destination_type: DestinationType
 ) -> bool:
     repository = DestinationRepository(session)
-    destination = repository.get_for_workspace(workspace_id, destination_type.value)
+    destination = repository.get_for_workspace(
+        workspace_id, destination_type.value, for_update=True
+    )
     if destination is None or destination.status == DestinationStatus.DISCONNECTED.value:
         return False
     destination.encrypted_config = None
@@ -142,10 +159,23 @@ def disconnect_destination(
     destination.last_error_message = None
     for rule in destination.app_rules:
         rule.enabled = False
+    challenge = session.scalar(
+        select(DestinationEmailChallenge).where(
+            DestinationEmailChallenge.destination_id == destination.id
+        )
+    )
+    if challenge is not None:
+        session.delete(challenge)
+    _cancel_pending_deliveries(session, destination.id)
+    repository.commit()
+    return True
+
+
+def _cancel_pending_deliveries(session: Session, destination_id: UUID) -> None:
     session.execute(
         update(Delivery)
         .where(
-            Delivery.destination_id == destination.id,
+            Delivery.destination_id == destination_id,
             Delivery.status.in_(
                 (
                     DeliveryStatus.QUEUED.value,
@@ -159,15 +189,10 @@ def disconnect_destination(
             lease_token=None,
             lease_expires_at=None,
             error_code="destination_disconnected",
-            error_message=(
-                f"{destination_type.value.title()} was disconnected before this message "
-                "was delivered."
-            ),
+            error_message="The destination changed before this message was delivered.",
         ),
         execution_options={"synchronize_session": False},
     )
-    repository.commit()
-    return True
 
 
 def queue_test_delivery(
@@ -181,7 +206,8 @@ def queue_test_delivery(
     destination = repository.get_for_workspace(workspace_id, destination_type.value)
     if (
         destination is None
-        or destination.status == DestinationStatus.DISCONNECTED.value
+        or destination.status
+        in (DestinationStatus.DISCONNECTED.value, DestinationStatus.PENDING_VERIFICATION.value)
         or destination.encrypted_config is None
     ):
         raise DestinationError(f"Connect {destination_type.value.title()} before sending a test.")
@@ -240,6 +266,170 @@ def connect_slack(
     return destination
 
 
+def connect_email(
+    session: Session,
+    workspace_id: UUID,
+    email_value: str,
+    cipher: CredentialCipher,
+    signing_secret: str,
+    *,
+    now: datetime | None = None,
+) -> ConnectCodeIssue:
+    try:
+        email = normalize_email(email_value)
+    except InvalidRegistrationError:
+        raise DestinationError("Enter a valid destination email address.") from None
+    if len(email) > 255:
+        raise DestinationError("Destination email addresses must be at most 255 characters.")
+    issued_at = now or utc_now()
+    destination = _replace_destination(session, workspace_id, DestinationType.EMAIL, now=issued_at)
+    destination.label = email
+    destination.status = DestinationStatus.PENDING_VERIFICATION.value
+    _store_destination_config(destination, EmailDestinationConfig(email=email).model_dump(), cipher)
+    previous = session.scalar(
+        select(DestinationEmailChallenge).where(
+            DestinationEmailChallenge.destination_id == destination.id
+        )
+    )
+    if previous is not None:
+        session.delete(previous)
+        session.flush()
+    challenge = DestinationEmailChallenge()
+    challenge.id = uuid4()
+    challenge.destination_id = destination.id
+    challenge.expires_at = issued_at + timedelta(minutes=30)
+    challenge.attempt_count = 0
+    code = destination_email_code(signing_secret, challenge.id)
+    challenge.code_hash = _connect_code_hash(signing_secret, f"{challenge.id}:{code}")
+    session.add(challenge)
+    repository = DestinationRepository(session)
+    delivery = _create_delivery(repository, destination.id, now=issued_at)
+    delivery.email_verification_id = challenge.id
+    session.commit()
+    return ConnectCodeIssue(code=code, expires_at=challenge.expires_at)
+
+
+def destination_email_code(signing_secret: str, challenge_id: UUID) -> str:
+    # Re-derive the same code in the worker so broker messages contain only identifiers.
+    digest = _connect_code_hash(signing_secret, f"destination-email:{challenge_id}")
+    return f"{int(digest, 16) % 100_000_000:08d}"
+
+
+def verify_destination_email(
+    session: Session,
+    workspace_id: UUID,
+    code: str,
+    signing_secret: str,
+    *,
+    now: datetime | None = None,
+) -> None:
+    repository = DestinationRepository(session)
+    destination = repository.get_for_workspace(workspace_id, "email", for_update=True)
+    challenge = (
+        session.scalar(
+            select(DestinationEmailChallenge)
+            .where(DestinationEmailChallenge.destination_id == destination.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if destination is not None
+        else None
+    )
+    if (
+        destination is None
+        or destination.status != DestinationStatus.PENDING_VERIFICATION.value
+        or challenge is None
+        or challenge.attempt_count >= 10
+        or _as_utc(challenge.expires_at) <= _as_utc(now or utc_now())
+    ):
+        session.rollback()
+        raise DestinationError("The verification code is invalid or expired.")
+    expected = _connect_code_hash(signing_secret, f"{challenge.id}:{code.strip()}")
+    if not hmac.compare_digest(expected, challenge.code_hash):
+        challenge.attempt_count += 1
+        session.commit()
+        raise DestinationError("The verification code is invalid or expired.")
+    session.execute(
+        update(Delivery)
+        .where(
+            Delivery.destination_id == destination.id,
+            Delivery.email_verification_id == challenge.id,
+            Delivery.status.in_(("queued", "sending", "retrying")),
+        )
+        .values(
+            status=DeliveryStatus.FILTERED.value,
+            lease_token=None,
+            lease_expires_at=None,
+            error_code=None,
+            error_message=None,
+        ),
+        execution_options={"synchronize_session": False},
+    )
+    destination.status = DestinationStatus.CONNECTED.value
+    destination.last_error_at = None
+    destination.last_error_code = None
+    destination.last_error_message = None
+    session.delete(challenge)
+    _enable_default_rules(session, repository, destination)
+    session.commit()
+
+
+def connect_webhook(
+    session: Session,
+    workspace_id: UUID,
+    url: str,
+    cipher: CredentialCipher,
+    *,
+    now: datetime | None = None,
+) -> str:
+    parsed = validate_webhook_url(url)
+    signing_secret = secrets.token_urlsafe(32)
+    destination = _replace_destination(
+        session, workspace_id, DestinationType.WEBHOOK, now=now or utc_now()
+    )
+    destination.label = parsed.hostname or "Webhook"
+    destination.status = DestinationStatus.CONNECTED.value
+    _store_destination_config(
+        destination,
+        WebhookDestinationConfig(url=url, signing_secret=signing_secret).model_dump(),
+        cipher,
+    )
+    _enable_default_rules(session, DestinationRepository(session), destination)
+    session.commit()
+    return signing_secret
+
+
+def _replace_destination(
+    session: Session, workspace_id: UUID, destination_type: DestinationType, *, now: datetime
+) -> Destination:
+    # Serialize first-connect and replacement for these workspace-owned destinations.
+    if (
+        session.scalar(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
+        is None
+    ):
+        raise DestinationError("The workspace is unavailable.")
+    repository = DestinationRepository(session)
+    destination = repository.get_for_workspace(
+        workspace_id, destination_type.value, for_update=True
+    )
+    if destination is None:
+        destination = Destination()
+        destination.id = uuid4()
+        destination.workspace_id = workspace_id
+        destination.type = destination_type.value
+        destination.created_at = now
+        destination.label = destination_type.value.title()
+        session.add(destination)
+        session.flush()
+    _cancel_pending_deliveries(session, destination.id)
+    for rule in destination.app_rules:
+        rule.enabled = False
+    destination.last_error_at = None
+    destination.last_error_code = None
+    destination.last_error_message = None
+    return destination
+
+
 def create_deliveries_for_events(
     session: Session, event_ids: tuple[UUID, ...], *, now: datetime
 ) -> int:
@@ -255,7 +445,10 @@ def create_deliveries_for_events(
     delivery_repository = DeliveryRepository(session)
     created = 0
     for rule in repository.list_rules_for_apps(tuple(events_by_app)):
-        if rule.destination.status == DestinationStatus.DISCONNECTED.value:
+        if rule.destination.status in (
+            DestinationStatus.DISCONNECTED.value,
+            DestinationStatus.PENDING_VERIFICATION.value,
+        ):
             continue
         for event in events_by_app.get(rule.app_id, []):
             if delivery_repository.get_existing(event.id, rule.destination_id) is not None:
@@ -281,7 +474,10 @@ def enable_default_rules_for_app(session: Session, mobile_app: MobileApp) -> Non
     """Attach a newly verified app to existing connected destinations."""
     repository = DestinationRepository(session)
     for destination in repository.list_for_workspace(mobile_app.workspace_id):
-        if destination.status == DestinationStatus.DISCONNECTED.value:
+        if destination.status in (
+            DestinationStatus.DISCONNECTED.value,
+            DestinationStatus.PENDING_VERIFICATION.value,
+        ):
             continue
         rule = repository.get_rule(mobile_app.id, destination.id)
         if rule is None:
@@ -305,19 +501,25 @@ def prepare_claimed_delivery(
     *,
     now: datetime,
 ) -> TelegramMessage | None:
-    repository = DeliveryRepository(session)
-    delivery = repository.get_claimed(delivery_id, lease_token)
+    delivery = _get_delivery_for_attempt(session, delivery_id, lease_token, now)
     if delivery is None:
-        session.rollback()
         return None
     destination = delivery.destination
     config = decrypt_telegram_config(destination, cipher)
-    if delivery.event is None:
-        text = _test_message()
-        review_card = build_test_review_card()
-    else:
-        text = _review_message(delivery.event)
-        review_card = None
+    text = _test_message() if delivery.event is None else _review_message(delivery.event)
+    fallback_reason = (
+        CardFallbackReason(delivery.fallback_reason) if delivery.fallback_reason else None
+    )
+    review_card = None
+    if fallback_reason is None:
+        try:
+            review_card = (
+                build_test_review_card()
+                if delivery.event is None
+                else build_review_card(delivery.event)
+            )
+        except ValueError:
+            fallback_reason = CardFallbackReason.CONTENT_TOO_LARGE
     delivery.status = DeliveryStatus.SENDING.value
     delivery.attempt_count += 1
     delivery.last_attempt_at = now
@@ -326,7 +528,45 @@ def prepare_claimed_delivery(
         chat_id=config.chat_id,
         text=text,
         review_card=review_card,
+        fallback_reason=fallback_reason,
     )
+
+
+def _get_delivery_for_attempt(
+    session: Session, delivery_id: UUID, lease_token: UUID, now: datetime
+) -> Delivery | None:
+    delivery = DeliveryRepository(session).get_claimed(delivery_id, lease_token, for_update=True)
+    if (
+        delivery is None
+        or delivery.status not in ("queued", "retrying")
+        or _as_utc(delivery.available_at) > _as_utc(now)
+        or delivery.lease_expires_at is None
+        or _as_utc(delivery.lease_expires_at) <= _as_utc(now)
+        or delivery.destination.status not in ("connected", "retrying", "pending_verification")
+    ):
+        session.rollback()
+        return None
+    if delivery.attempt_count >= 4:
+        raise PermanentDestinationError(
+            "Delivery attempt limit reached.", code="delivery_attempt_limit"
+        )
+    return delivery
+
+
+def record_telegram_presentation(
+    session: Session,
+    delivery_id: UUID,
+    lease_token: UUID,
+    fallback_reason: CardFallbackReason | None,
+) -> bool:
+    delivery = DeliveryRepository(session).get_claimed(delivery_id, lease_token, for_update=True)
+    if delivery is None or delivery.status != DeliveryStatus.SENDING.value:
+        session.rollback()
+        return False
+    delivery.presentation = "text_fallback" if fallback_reason else "card"
+    delivery.fallback_reason = fallback_reason.value if fallback_reason else None
+    session.commit()
+    return True
 
 
 def prepare_claimed_slack_delivery(
@@ -350,6 +590,103 @@ def prepare_claimed_slack_delivery(
     return SlackMessage(webhook_url=config.webhook_url, text=text)
 
 
+def prepare_claimed_external_delivery(
+    session: Session,
+    delivery_id: UUID,
+    lease_token: UUID,
+    cipher: CredentialCipher,
+    signing_secret: str,
+    *,
+    now: datetime,
+) -> EmailMessage | WebhookMessage | None:
+    delivery = _get_delivery_for_attempt(session, delivery_id, lease_token, now)
+    if delivery is None:
+        return None
+    destination = delivery.destination
+    value = _decrypt_destination_config(destination, cipher, destination.type.title())
+    try:
+        if destination.type == DestinationType.EMAIL.value:
+            email_config = EmailDestinationConfig.model_validate(value)
+            text = _test_message() if delivery.event is None else _review_message(delivery.event)
+            subject = "ReviewCourier app review"
+            if delivery.email_verification_id is not None:
+                challenge = session.get(DestinationEmailChallenge, delivery.email_verification_id)
+                if (
+                    challenge is None
+                    or challenge.destination_id != destination.id
+                    or destination.status != DestinationStatus.PENDING_VERIFICATION.value
+                    or _as_utc(challenge.expires_at) <= _as_utc(now)
+                    or challenge.attempt_count >= 10
+                ):
+                    raise PermanentDestinationError(
+                        "Email verification has expired. Request a new code.",
+                        code="email_verification_expired",
+                    )
+                code = destination_email_code(signing_secret, challenge.id)
+                subject = "Verify your ReviewCourier destination"
+                text = (
+                    "A ReviewCourier user requested app review notifications at this address.\n\n"
+                    f"Your verification code is {code}.\n\n"
+                    "Enter it on the Destinations screen in your ReviewCourier dashboard. "
+                    "The code expires 30 minutes after it was requested."
+                )
+            elif destination.status == DestinationStatus.PENDING_VERIFICATION.value:
+                raise PermanentDestinationError("Verify the destination email before delivery.")
+            message = EmailMessage(
+                email=email_config.email,
+                subject=subject,
+                text=text,
+                idempotency_key=f"delivery-{delivery.id}",
+            )
+        elif destination.type == DestinationType.WEBHOOK.value:
+            webhook_config = WebhookDestinationConfig.model_validate(value)
+            event = delivery.event
+            payload = {
+                "event": event.event_type if event is not None else "test.notification",
+                "id": str(event.id if event is not None else delivery.id),
+                "created_at": _as_utc(
+                    event.created_at if event is not None else delivery.created_at
+                ).isoformat(),
+                "data": {
+                    "app": {
+                        "id": str(event.app.id),
+                        "package_name": event.app.package_name,
+                        "display_name": event.app.display_name,
+                    }
+                    if event is not None
+                    else {"display_name": "Example App"},
+                    "review": event.payload
+                    if event is not None
+                    else {
+                        "rating": 5,
+                        "body": "Test notification from ReviewCourier.",
+                    },
+                },
+            }
+            body = json.dumps(
+                payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode()
+            if len(body) > 128 * 1024:
+                raise PermanentDestinationError(
+                    "Webhook payload is too large.", code="webhook_payload_too_large"
+                )
+            message = WebhookMessage(
+                url=webhook_config.url,
+                signing_secret=webhook_config.signing_secret,
+                body=body,
+                delivery_id=delivery.id,
+            )
+        else:
+            raise PermanentDestinationError("Unsupported destination type.")
+    except ValidationError:
+        raise CredentialEncryptionError("Stored destination configuration is invalid.") from None
+    delivery.status = DeliveryStatus.SENDING.value
+    delivery.attempt_count += 1
+    delivery.last_attempt_at = now
+    session.commit()
+    return message
+
+
 def record_delivery_success(
     session: Session,
     delivery_id: UUID,
@@ -369,7 +706,8 @@ def record_delivery_success(
     delivery.lease_token = None
     delivery.lease_expires_at = None
     destination = delivery.destination
-    destination.status = DestinationStatus.CONNECTED.value
+    if delivery.email_verification_id is None:
+        destination.status = DestinationStatus.CONNECTED.value
     destination.last_success_at = now
     destination.last_error_at = None
     destination.last_error_code = None
@@ -405,12 +743,14 @@ def record_delivery_failure(
         delivery.status = DeliveryStatus.FAILED.value
         delivery.lease_token = None
         delivery.lease_expires_at = None
-        destination.status = DestinationStatus.NEEDS_ATTENTION.value
+        if delivery.email_verification_id is None:
+            destination.status = DestinationStatus.NEEDS_ATTENTION.value
     else:
         delivery.status = DeliveryStatus.RETRYING.value
         delivery.available_at = now + retry_in
         delivery.lease_expires_at = delivery.available_at + timedelta(minutes=5)
-        destination.status = DestinationStatus.RETRYING.value
+        if delivery.email_verification_id is None:
+            destination.status = DestinationStatus.RETRYING.value
     session.commit()
     return True
 
@@ -598,6 +938,31 @@ def build_test_review_card() -> ReviewCardData:
     )
 
 
+def build_review_card(event: NotificationEvent) -> ReviewCardData:
+    payload = cast(Mapping[str, object], event.payload)
+    rating_value = payload.get("rating")
+    rating = rating_value if isinstance(rating_value, int) and 1 <= rating_value <= 5 else 1
+    is_edited = event.event_type == "review.updated"
+    return ReviewCardData(
+        app_name=event.app.display_name,
+        title=_card_text(payload.get("title"), fallback=""),
+        body=_card_text(payload.get("body"), fallback="No review text"),
+        rating=rating,
+        author_name=_card_text(payload.get("author_name"), fallback="Anonymous reviewer"),
+        app_version_name=_card_text(payload.get("app_version_name"), fallback="") or None,
+        locale=_card_text(payload.get("locale"), fallback="") or None,
+        review_date=_review_date(
+            payload.get("provider_updated_at" if is_edited else "provider_created_at"),
+            event.created_at,
+        ),
+        is_edited=is_edited,
+    )
+
+
+def _card_text(value: object, *, fallback: str) -> str:
+    return value.strip() if isinstance(value, str) and value.strip() else fallback
+
+
 def _review_message(event: NotificationEvent) -> str:
     return _format_review_message(
         app_name=event.app.display_name,
@@ -618,14 +983,14 @@ def _format_review_message(
     heading = (
         "Edited Google Play review" if event_type == "review.updated" else "New Google Play review"
     )
-    author = _clean_text(payload.get("author_name"), fallback="Anonymous reviewer", limit=200)
-    title = _clean_text(payload.get("title"), fallback="", limit=300)
-    body = _clean_text(payload.get("body"), fallback="No review text", limit=3000)
+    author = _card_text(payload.get("author_name"), fallback="Anonymous reviewer")
+    title = _card_text(payload.get("title"), fallback="")
+    body = _card_text(payload.get("body"), fallback="No review text")
     metadata = [
         value
         for value in (
-            _optional_text(payload.get("app_version_name")),
-            _optional_text(payload.get("locale")),
+            _card_text(payload.get("app_version_name"), fallback=""),
+            _card_text(payload.get("locale"), fallback=""),
         )
         if value
     ]
@@ -637,18 +1002,22 @@ def _format_review_message(
     lines.extend(("", body))
     if footer:
         lines.extend(("", footer))
-    return "\n".join(lines)[:_MAX_TELEGRAM_TEXT]
+    text = "\n".join(lines)
+    encoded = text.encode("utf-16-le")
+    if len(encoded) <= _MAX_TELEGRAM_TEXT * 2:
+        return text
+    marker = "\n\n[Review excerpt — full review retained in ReviewCourier.]"
+    capacity = _MAX_TELEGRAM_TEXT * 2 - len(marker.encode("utf-16-le"))
+    return encoded[:capacity].decode("utf-16-le", errors="ignore") + marker
 
 
-def _clean_text(value: object, *, fallback: str, limit: int) -> str:
-    if not isinstance(value, str):
-        return fallback
-    normalized = " ".join(value.split())
-    return (normalized or fallback)[:limit]
-
-
-def _optional_text(value: object) -> str | None:
-    return _clean_text(value, fallback="", limit=100) or None
+def _review_date(value: object, fallback: datetime) -> str:
+    parsed = fallback
+    if isinstance(value, str):
+        with suppress(ValueError):
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    normalized = _as_utc(parsed)
+    return f"{normalized.strftime('%b')} {normalized.day}, {normalized.year}"
 
 
 def _as_utc(value: datetime) -> datetime:

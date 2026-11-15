@@ -48,6 +48,7 @@
             <form method="post" action="{{ url_for('destinations.disconnect') }}">{{ form.hidden_tag() }}<button type="submit" class="rounded-xl border border-slate-700 px-4 py-2 text-sm hover:border-red-400 hover:text-red-300">Disconnect</button></form>
           </div>
         </div>
+        <p class="mt-5 text-sm text-slate-400">Reviews arrive as card images, with text fallback when an image cannot be delivered.</p>
         {% if telegram.last_error_message %}<p class="mt-4 rounded-xl bg-amber-950/50 p-3 text-sm text-amber-200">{{ telegram.last_error_message }}</p>{% endif %}
       </section>
     {% else %}
@@ -78,9 +79,63 @@
       </section>
     {% endif %}
 
-    <section class="mt-8 rounded-2xl border border-dashed border-slate-700 p-6">
-      <h2 class="font-semibold">More destinations</h2>
-      <p class="mt-2 text-sm text-slate-400">Verified email and signed webhooks are next in this milestone. Discord follows afterward.</p>
-    </section>
+    {% for kind in ['email', 'webhook'] %}
+      {% set destination = external_destinations.get(kind) %}
+      <section class="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+        {% if destination %}
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p class="text-sm text-slate-400">{{ kind.title() }}</p>
+              <h2 class="mt-1 break-all text-lg font-semibold">{{ destination_identity(destination, 'h-6 w-6') }}</h2>
+              <p class="mt-2 text-sm {{ 'text-emerald-300' if destination.status == 'connected' else 'text-amber-300' }}">{{ {'connected': 'Connected', 'pending_verification': 'Verification required', 'retrying': 'Transient failure · Retrying', 'needs_attention': 'Needs attention'}[destination.status] }}</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              {% if destination.status != 'pending_verification' %}
+                <form method="post" action="{{ url_for('destinations.test_external_destination', destination_type=kind) }}">{{ form.hidden_tag() }}<button type="submit" class="rounded-xl border border-slate-700 px-4 py-2 text-sm hover:border-violet-400">Send test</button></form>
+              {% endif %}
+              <form method="post" action="{{ url_for('destinations.disconnect_external_destination', destination_type=kind) }}">{{ form.hidden_tag() }}<button type="submit" class="rounded-xl border border-slate-700 px-4 py-2 text-sm hover:border-red-400 hover:text-red-300">Disconnect</button></form>
+            </div>
+          </div>
+          {% if destination.last_error_message %}<p class="mt-4 rounded-xl bg-amber-950/50 p-3 text-sm text-amber-200">{{ destination.last_error_message }}</p>{% endif %}
+        {% else %}
+          <h2 class="text-lg font-semibold">Connect {{ kind.title() }}</h2>
+        {% endif %}
+
+        {% if kind == 'email' and destination and destination.status == 'pending_verification' %}
+          <p class="mt-3 text-sm text-slate-400">Enter the eight-digit code sent to this address. It expires after 30 minutes.</p>
+          {% if email_code %}<p class="mt-3 text-sm text-amber-300">Development verification code <code>{{ email_code }}</code></p>{% endif %}
+          <form method="post" action="{{ url_for('destinations.verify_email_destination') }}" class="mt-4 flex flex-wrap items-end gap-3">
+            {{ form.hidden_tag() }}
+            <div><label for="destination-email-code" class="block text-sm text-slate-300">Verification code</label><input id="destination-email-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" minlength="8" maxlength="8" required class="mt-2 rounded-xl border border-slate-700 bg-slate-950 px-4 py-2"></div>
+            <button type="submit" class="rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold hover:bg-violet-400">Verify email</button>
+          </form>
+        {% endif %}
+
+        {% if not destination or destination.status == 'pending_verification' %}
+          {% if kind == 'email' %}
+            <form method="post" action="{{ url_for('destinations.create_email_destination') }}" class="mt-4 flex flex-wrap items-end gap-3">
+              {{ form.hidden_tag() }}
+              <div class="min-w-0 flex-1"><label for="destination-email" class="block text-sm text-slate-300">Destination email address</label><input id="destination-email" type="email" name="email" maxlength="255" autocomplete="email" required value="{{ destination.label if destination else '' }}" class="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2"></div>
+              <button type="submit" class="rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold hover:bg-violet-400">{{ 'Send new code' if destination else 'Send verification code' }}</button>
+            </form>
+          {% else %}
+            <p class="mt-3 text-sm text-slate-400">Receive signed JSON review events at a public HTTPS endpoint on port 443.</p>
+            <form method="post" action="{{ url_for('destinations.create_webhook_destination') }}" class="mt-4 flex flex-wrap items-end gap-3">
+              {{ form.hidden_tag() }}
+              <div class="min-w-0 flex-1"><label for="destination-webhook-url" class="block text-sm text-slate-300">Webhook URL</label><input id="destination-webhook-url" type="url" name="url" maxlength="2048" placeholder="https://example.com/reviews" required class="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2"></div>
+              <button type="submit" class="rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold hover:bg-violet-400">Connect webhook</button>
+            </form>
+          {% endif %}
+        {% endif %}
+
+        {% if kind == 'webhook' and webhook_secret %}
+          <div class="mt-5 rounded-xl border border-violet-400/40 bg-violet-950/30 p-4">
+            <label for="webhook-signing-secret" class="block text-sm font-medium">Save your signing secret</label>
+            <p class="mt-2 text-sm text-slate-300">This secret appears once. Verify the HMAC-SHA-256 signature over the timestamp, a period, and the raw request body. Reject stale timestamps and deduplicate by delivery ID.</p>
+            <input id="webhook-signing-secret" readonly value="{{ webhook_secret }}" class="mt-3 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2 font-mono text-sm">
+          </div>
+        {% endif %}
+      </section>
+    {% endfor %}
   {% endcall %}
 {% endblock %}

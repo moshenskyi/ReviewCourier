@@ -26,7 +26,15 @@ The same application image serves `web`, `worker`, and a finite `poller` cron jo
 commands. There is no always-running scheduler process. See `docs/RAILWAY.md` for the production
 service commands and schedule.
 
-Do not create a separate renderer microservice initially; keep Playwright in the worker image and limit renderer concurrency.
+Do not create a separate renderer microservice initially. Playwright stays in the worker image, and
+a short-lived Redis lock permits one Chromium render at a time across worker processes and replicas.
+`REVIEW_CARD_RENDER_LOCK_SECONDS` bounds stale-lock recovery; workers wait at most
+`REVIEW_CARD_RENDER_WAIT_SECONDS` before using the text-only fallback. The defaults are 60 and
+3 seconds. The lock lease must be 60–300 seconds, exceeding the Telegram task's 40-second soft and
+45-second hard deadlines. Wait time accepts 0–30 seconds. Images have fixed 1200px width and at most
+2400px height, with a 10 MiB compressed PNG bound and dimension-bounded decompression validation.
+Chromium has JavaScript and service workers disabled, and all page resource requests are blocked.
+Rendering or explicit image-format/size rejection selects a durable text fallback before sending.
 
 ## Network
 

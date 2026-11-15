@@ -3,15 +3,18 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from app.rendering.domain import ReviewCardData
+from app.rendering.domain import CardFallbackReason, ReviewCardData
 
 
 class DestinationType(StrEnum):
     TELEGRAM = "telegram"
     SLACK = "slack"
+    EMAIL = "email"
+    WEBHOOK = "webhook"
 
 
 class DestinationStatus(StrEnum):
+    PENDING_VERIFICATION = "pending_verification"
     CONNECTED = "connected"
     RETRYING = "retrying"
     NEEDS_ATTENTION = "needs_attention"
@@ -44,12 +47,29 @@ class TelegramMessage:
     chat_id: str
     text: str
     review_card: ReviewCardData | None = None
+    fallback_reason: CardFallbackReason | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class SlackMessage:
     webhook_url: str
     text: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class EmailMessage:
+    email: str
+    subject: str
+    text: str
+    idempotency_key: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class WebhookMessage:
+    url: str
+    signing_secret: str
+    body: bytes
+    delivery_id: UUID
 
 
 @dataclass(frozen=True, slots=True)

@@ -7,17 +7,18 @@
   <body>
     <article class="card" data-review-card>
       <div class="topline">
-        <div><span class="provider">Google Play review</span>{% if card.is_test %}<span class="test">TEST PREVIEW</span>{% endif %}</div>
-        <span class="date">{{ card.review_date }}</span>
+        <div><span class="provider">{{ 'Edited review' if card.is_edited else 'Google Play review' }}</span>{% if card.is_test %}<span class="test">TEST PREVIEW</span>{% endif %}</div>
+        <span class="date">{{ card.review_date }} · UTC</span>
       </div>
-      <h1>{{ card.title }}</h1>
+      <h1 dir="auto">{{ card.app_name }}</h1>
       <div class="meta">
         <span class="stars" aria-label="{{ card.rating }} out of 5 stars">{{ '★' * card.rating }}{{ '☆' * (5 - card.rating) }}</span>
-        <span class="author">{{ card.author_name }}</span>
+        <span class="author" dir="auto">{{ card.author_name }}</span>
       </div>
-      <p class="body">{{ card.body }}</p>
+      {% if card.title %}<h2 dir="auto">{{ card.title }}</h2>{% endif %}
+      <p class="body" dir="auto">{{ card.body }}</p>
       <div class="footer">
-        <div><span class="app">{{ card.app_name }}</span><span class="details">{% if card.app_version_name %}<span>Version {{ card.app_version_name }}</span>{% endif %}{% if card.locale %}<span>{{ card.locale }}</span>{% endif %}</span></div>
+        <div class="details">{% if card.app_version_name %}<span dir="auto">Version {{ card.app_version_name }}</span>{% endif %}{% if card.locale %}<span dir="auto">{{ card.locale }}</span>{% endif %}</div>
         <span class="brand">ReviewCourier</span>
       </div>
     </article>

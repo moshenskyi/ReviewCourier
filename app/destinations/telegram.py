@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from app.destinations.domain import DeliveryResult
 from app.destinations.errors import (
+    DestinationImageRejectedError,
     DestinationNeedsAttentionError,
     DestinationRateLimitedError,
     PermanentDestinationError,
@@ -18,9 +19,19 @@ from app.destinations.schemas import (
     TelegramErrorResponse,
     TelegramSendResponse,
 )
+from app.rendering.png import valid_card_png
 
 _CLIENT_KEY = "reviewcourier.telegram_client"
-_MAX_PHOTO_BYTES = 10 * 1024 * 1024
+_PHOTO_REJECTIONS = {
+    "PHOTO_INVALID_DIMENSIONS",
+    "PHOTO_INVALID",
+    "PHOTO_EXT_INVALID",
+    "PHOTO_CONTENT_TYPE_INVALID",
+    "PHOTO_SAVE_FILE_INVALID",
+    "IMAGE_PROCESS_FAILED",
+    "FILE_TOO_BIG",
+    "REQUEST ENTITY TOO LARGE",
+}
 
 
 class TelegramClient:
@@ -50,28 +61,40 @@ class TelegramClient:
                 "Telegram is temporarily unreachable.", code="telegram_unreachable"
             ) from error
 
-    def send_photo(self, chat_id: str, photo: bytes, caption: str) -> DeliveryResult:
-        if not photo.startswith(b"\x89PNG\r\n\x1a\n") or len(photo) > _MAX_PHOTO_BYTES:
-            raise PermanentDestinationError(
+    def send_photo(self, chat_id: str, photo: bytes) -> DeliveryResult:
+        if not valid_card_png(photo):
+            raise DestinationImageRejectedError(
                 "The generated review card is invalid.", code="telegram_invalid_photo"
             )
-        data = {"chat_id": chat_id, "caption": caption[:1024]}
-        files = {"photo": ("reviewcourier-test.png", photo, "image/png")}
+        data = {"chat_id": chat_id, "caption": ""}
+        files = {"photo": ("reviewcourier-review.png", photo, "image/png")}
         try:
             if self._client is not None:
                 response = self._client.post("/sendPhoto", data=data, files=files)
-                return self._parse_response(response)
+                return self._parse_photo_response(response)
             token = quote(self._bot_token, safe=":")
             with httpx.Client(
                 base_url=f"https://api.telegram.org/bot{token}",
                 timeout=httpx.Timeout(20.0, connect=3.0),
             ) as client:
                 response = client.post("/sendPhoto", data=data, files=files)
-                return self._parse_response(response)
+                return self._parse_photo_response(response)
         except (httpx.TimeoutException, httpx.NetworkError) as error:
             raise TransientDestinationError(
                 "Telegram is temporarily unreachable.", code="telegram_unreachable"
             ) from error
+
+    @classmethod
+    def _parse_photo_response(cls, response: httpx.Response) -> DeliveryResult:
+        if response.status_code in {400, 413}:
+            try:
+                payload = TelegramErrorResponse.model_validate(response.json())
+                description = (payload.description or "").upper().removeprefix("BAD REQUEST: ")
+            except (ValueError, ValidationError):
+                description = ""
+            if response.status_code == 413 or description in _PHOTO_REJECTIONS:
+                raise DestinationImageRejectedError("Telegram rejected the review-card image.")
+        return cls._parse_response(response)
 
     def configure_bot(self, webhook_url: str, webhook_secret: str) -> None:
         self._post_configuration(

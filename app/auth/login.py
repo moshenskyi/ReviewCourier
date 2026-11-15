@@ -16,11 +16,16 @@ def init_login_manager() -> None:
 
     @login_manager.user_loader
     def load_user(user_id: str) -> User | None:
+        identifier, _, version = user_id.partition(":")
         try:
-            parsed_id = UUID(user_id)
+            parsed_id = UUID(identifier)
+            session_version = int(version) if version else 0
         except ValueError:
             return None
-        return db.session.get(User, parsed_id)
+        user = db.session.get(User, parsed_id)
+        if user is None or user.session_version != session_version:
+            return None
+        return user
 
     @login_manager.unauthorized_handler
     def unauthorized() -> ResponseReturnValue:

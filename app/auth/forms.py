@@ -1,5 +1,5 @@
 from flask_wtf import FlaskForm
-from wtforms import EmailField, PasswordField, StringField, SubmitField
+from wtforms import EmailField, HiddenField, PasswordField, StringField, SubmitField
 from wtforms.validators import DataRequired, Email, EqualTo, Length
 
 
@@ -24,6 +24,20 @@ class LoginForm(FlaskForm):
 class VerificationForm(FlaskForm):
     code = StringField("Verification code", validators=[DataRequired(), Length(min=8, max=8)])
     submit = SubmitField("Verify email")
+
+
+class ForgotPasswordForm(FlaskForm):
+    email = EmailField("Email address", validators=[DataRequired(), Email(), Length(max=320)])
+    submit = SubmitField("Send reset link")
+
+
+class ResetPasswordForm(FlaskForm):
+    token = HiddenField(validators=[DataRequired(), Length(min=64, max=64)])
+    password = PasswordField("New password", validators=[DataRequired(), Length(min=12, max=128)])
+    password_confirmation = PasswordField(
+        "Confirm new password", validators=[DataRequired(), EqualTo("password")]
+    )
+    submit = SubmitField("Reset password")
 
 
 class EmptyForm(FlaskForm):
