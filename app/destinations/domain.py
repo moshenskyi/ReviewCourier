@@ -3,7 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from app.rendering.domain import ReviewCardData
+from app.rendering.domain import CardFallbackReason, ReviewCardData
 
 
 class DestinationType(StrEnum):
@@ -47,6 +47,7 @@ class TelegramMessage:
     chat_id: str
     text: str
     review_card: ReviewCardData | None = None
+    fallback_reason: CardFallbackReason | None = None
 
 
 @dataclass(frozen=True, slots=True)

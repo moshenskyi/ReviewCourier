@@ -1,11 +1,21 @@
 from dataclasses import dataclass
+from enum import StrEnum
 
-_MAX_APP_NAME = 120
-_MAX_TITLE = 180
-_MAX_BODY = 420
-_MAX_AUTHOR_NAME = 120
-_MAX_METADATA = 100
+_MAX_APP_NAME = 255
+_MAX_TITLE = 10_000
+_MAX_BODY = 10_000
+_MAX_AUTHOR_NAME = 500
+_MAX_METADATA = 255
 _MAX_DATE = 40
+
+
+class CardFallbackReason(StrEnum):
+    RENDERER_BUSY = "renderer_busy"
+    RENDERER_UNAVAILABLE = "renderer_unavailable"
+    RENDER_FAILED = "render_failed"
+    CONTENT_TOO_LARGE = "content_too_large"
+    INVALID_IMAGE = "invalid_image"
+    IMAGE_REJECTED = "image_rejected"
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +29,7 @@ class ReviewCardData:
     locale: str | None
     review_date: str
     is_test: bool = False
+    is_edited: bool = False
 
     def __post_init__(self) -> None:
         if not 1 <= self.rating <= 5:

@@ -48,17 +48,7 @@
             <form method="post" action="{{ url_for('destinations.disconnect') }}">{{ form.hidden_tag() }}<button type="submit" class="rounded-xl border border-slate-700 px-4 py-2 text-sm hover:border-red-400 hover:text-red-300">Disconnect</button></form>
           </div>
         </div>
-        <div class="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-          <div>
-            <p class="text-sm font-medium text-slate-200">Review-card images</p>
-            <p class="mt-1 text-xs text-slate-400">Attach a 1200×630 image while keeping the review text in the Telegram caption.</p>
-          </div>
-          <form method="post" action="{{ url_for('destinations.update_telegram_review_card') }}">
-            {{ form.hidden_tag() }}
-            <input type="hidden" name="enabled" value="{{ '0' if telegram.review_card_enabled else '1' }}">
-            <button type="submit" class="rounded-xl border px-4 py-2 text-sm {{ 'border-violet-400 text-violet-200' if telegram.review_card_enabled else 'border-slate-700 hover:border-violet-400' }}">{{ 'Disable cards' if telegram.review_card_enabled else 'Enable cards' }}</button>
-          </form>
-        </div>
+        <p class="mt-5 text-sm text-slate-400">Reviews arrive as card images, with text fallback when an image cannot be delivered.</p>
         {% if telegram.last_error_message %}<p class="mt-4 rounded-xl bg-amber-950/50 p-3 text-sm text-amber-200">{{ telegram.last_error_message }}</p>{% endif %}
       </section>
     {% else %}

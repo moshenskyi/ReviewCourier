@@ -1,3 +1,5 @@
+import struct
+import zlib
 from collections.abc import Callable
 
 import pytest
@@ -7,6 +9,23 @@ from werkzeug.test import TestResponse
 
 from app import create_app
 from app.extensions import db
+
+
+@pytest.fixture
+def card_png() -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    header = struct.pack(">IIBBBBB", 1200, 630, 8, 2, 0, 0, 0)
+    pixels = (b"\x00" + b"\x80" * (1200 * 3)) * 630
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(pixels))
+        + chunk(b"IEND", b"")
+    )
 
 
 @pytest.fixture

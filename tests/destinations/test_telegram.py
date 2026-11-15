@@ -14,30 +14,33 @@ from werkzeug.test import TestResponse
 from app.apps.domain import AppStatus
 from app.apps.models import MobileApp
 from app.auth.models import User
-from app.destinations.domain import DeliveryStatus, TelegramConnectResult
+from app.destinations.domain import DeliveryClaim, DeliveryStatus, TelegramConnectResult
 from app.destinations.errors import (
+    DestinationImageRejectedError,
     DestinationNeedsAttentionError,
     DestinationRateLimitedError,
     PermanentDestinationError,
+    TransientDestinationError,
 )
 from app.destinations.models import AppDestinationRule, Delivery, Destination, TelegramConnectCode
 from app.destinations.repository import DeliveryRepository
 from app.destinations.schemas import TelegramUpdate
 from app.destinations.service import (
+    build_review_card,
     connect_telegram_from_update,
     decrypt_telegram_config,
     disconnect_telegram,
     issue_telegram_connect_code,
     prepare_claimed_delivery,
     record_delivery_success,
-    set_review_card_enabled,
 )
 from app.destinations.telegram import TelegramClient, set_telegram_client
 from app.extensions import db, get_db_session
 from app.providers.domain import ProviderType
 from app.providers.service import connect_google_play, credential_cipher_from_config
-from app.rendering.domain import ReviewCardData
+from app.rendering.domain import CardFallbackReason, ReviewCardData
 from app.rendering.review_card import ReviewCardRenderError, set_review_card_renderer
+from app.reviews.models import NotificationEvent
 from app.tasks.delivery import deliver_telegram
 from app.workspaces.models import Workspace
 
@@ -155,7 +158,6 @@ def test_delivery_claim_sends_test_and_records_provider_message_id(
         issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
         cipher = credential_cipher_from_config(app.config)
         connect_telegram_from_update(get_db_session(), _update(issue.code), "secret", cipher)
-        set_review_card_enabled(get_db_session(), workspace.id, enabled=True)
         now = datetime.now(UTC)
         claim = DeliveryRepository(get_db_session()).claim_due(
             now, limit=10, lease_duration=timedelta(minutes=5)
@@ -192,19 +194,22 @@ def test_delivery_claim_sends_test_and_records_provider_message_id(
         assert delivery.provider_message_id == "42"
 
 
-def test_delivery_task_calls_telegram_and_completes_claim(app: Flask, signup: Signup) -> None:
+def test_delivery_task_calls_telegram_and_completes_claim(
+    app: Flask, signup: Signup, card_png: bytes
+) -> None:
     requested_paths: list[str] = []
 
     class StubRenderer:
         def render_png(self, card: ReviewCardData) -> bytes:
             assert card.is_test
-            return b"\x89PNG\r\n\x1a\nrendered-card"
+            return card_png
 
     def handler(request: httpx.Request) -> httpx.Response:
         requested_paths.append(request.url.path)
         assert request.headers["content-type"].startswith("multipart/form-data; boundary=")
-        assert b"reviewcourier-test.png" in request.content
-        assert b"New Google Play review" in request.content
+        assert b"reviewcourier-review.png" in request.content
+        assert b"New Google Play review" not in request.content
+        assert b'name="caption"\r\n\r\n\r\n' in request.content
         return httpx.Response(200, json={"ok": True, "result": {"message_id": 88}})
 
     with app.app_context():
@@ -212,7 +217,6 @@ def test_delivery_task_calls_telegram_and_completes_claim(app: Flask, signup: Si
         issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
         cipher = credential_cipher_from_config(app.config)
         connect_telegram_from_update(get_db_session(), _update(issue.code), "secret", cipher)
-        set_review_card_enabled(get_db_session(), workspace.id, enabled=True)
         claim = DeliveryRepository(get_db_session()).claim_due(
             datetime.now(UTC), limit=1, lease_duration=timedelta(minutes=5)
         )[0]
@@ -233,6 +237,8 @@ def test_delivery_task_calls_telegram_and_completes_claim(app: Flask, signup: Si
         assert delivery is not None
         assert delivery.status == DeliveryStatus.DELIVERED.value
         assert delivery.provider_message_id == "88"
+        assert delivery.presentation == "card"
+        assert delivery.fallback_reason is None
         assert requested_paths == ["/sendPhoto"]
 
 
@@ -256,7 +262,6 @@ def test_delivery_task_falls_back_to_searchable_text_when_rendering_fails(
         issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
         cipher = credential_cipher_from_config(app.config)
         connect_telegram_from_update(get_db_session(), _update(issue.code), "secret", cipher)
-        set_review_card_enabled(get_db_session(), workspace.id, enabled=True)
         claim = DeliveryRepository(get_db_session()).claim_due(
             datetime.now(UTC), limit=1, lease_duration=timedelta(minutes=5)
         )[0]
@@ -275,6 +280,10 @@ def test_delivery_task_falls_back_to_searchable_text_when_rendering_fails(
         result = cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token))
 
         assert result == {"status": "delivered"}
+        delivery = db.session.get(Delivery, claim.delivery_id)
+        assert delivery is not None
+        assert delivery.presentation == "text_fallback"
+        assert delivery.fallback_reason == "render_failed"
         assert captured["text"] == (
             "New Google Play review\n"
             "Example App\n"
@@ -287,7 +296,7 @@ def test_delivery_task_falls_back_to_searchable_text_when_rendering_fails(
         )
 
 
-def test_review_card_setting_is_tenant_scoped_and_visible(
+def test_telegram_cards_are_automatic_without_a_settings_toggle(
     app: Flask, client: FlaskClient, signup: Signup
 ) -> None:
     with app.app_context():
@@ -299,22 +308,12 @@ def test_review_card_setting_is_tenant_scoped_and_visible(
             "secret",
             credential_cipher_from_config(app.config),
         )
-        workspace_id = workspace.id
-
-    response = client.post(
-        "/dashboard/destinations/telegram/review-card",
-        data={"enabled": "1"},
-        follow_redirects=True,
-    )
-
+    response = client.get("/dashboard/destinations")
     assert response.status_code == 200
-    assert "Telegram review cards enabled." in response.text
-    assert "Disable cards" in response.text
-    with app.app_context():
-        destination = db.session.scalar(db.select(Destination))
-        assert destination is not None
-        assert destination.workspace_id == workspace_id
-        assert destination.review_card_enabled is True
+    assert "Reviews arrive as card images" in response.text
+    assert "Enable cards" not in response.text
+    assert "Disable cards" not in response.text
+    assert client.post("/dashboard/destinations/telegram/review-card").status_code == 404
 
 
 def test_disconnect_wipes_config_and_cancels_pending_delivery(app: Flask, signup: Signup) -> None:
@@ -459,7 +458,7 @@ def test_telegram_client_rejects_invalid_photo_without_request() -> None:
     )
 
     with pytest.raises(PermanentDestinationError) as caught:
-        client.send_photo("123", b"not-a-png", "Test")
+        client.send_photo("123", b"not-a-png")
 
     assert caught.value.code == "telegram_invalid_photo"
 
@@ -555,3 +554,334 @@ def test_telegram_client_maps_rate_limit_and_access_errors() -> None:
     with pytest.raises(DestinationNeedsAttentionError) as caught:
         denied.send_message("123", "test")
     assert caught.value.code == "telegram_access_denied"
+
+
+def _connect_test_claim(app: Flask, signup: Signup) -> DeliveryClaim:
+    workspace = _verified_workspace(app, signup)
+    issue = issue_telegram_connect_code(get_db_session(), workspace.id, "secret")
+    connect_telegram_from_update(
+        get_db_session(), _update(issue.code), "secret", credential_cipher_from_config(app.config)
+    )
+    return DeliveryRepository(get_db_session()).claim_due(
+        datetime.now(UTC), limit=1, lease_duration=timedelta(minutes=5)
+    )[0]
+
+
+@pytest.mark.parametrize("reason", list(CardFallbackReason)[:5])
+def test_render_failure_records_sanitized_reason_and_one_text_message(
+    app: Flask, client: FlaskClient, signup: Signup, reason: CardFallbackReason
+) -> None:
+    sent: list[httpx.Request] = []
+
+    class FailingRenderer:
+        def render_png(self, card: ReviewCardData) -> bytes:
+            raise ReviewCardRenderError("sensitive upstream details", reason=reason)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        assert request.url.path == "/sendMessage"
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+    with app.app_context():
+        claim = _connect_test_claim(app, signup)
+        set_review_card_renderer(app, FailingRenderer())
+        set_telegram_client(
+            app,
+            TelegramClient(
+                "unused",
+                httpx.Client(
+                    base_url="https://api.telegram.test", transport=httpx.MockTransport(handler)
+                ),
+            ),
+        )
+        assert cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "delivered"
+        }
+        assert cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "stale"
+        }
+        delivery = db.session.get(Delivery, claim.delivery_id)
+        assert delivery is not None and delivery.status == "delivered"
+        assert delivery.presentation == "text_fallback" and delivery.fallback_reason == reason
+        assert delivery.destination.status == "connected"
+        assert len(sent) == 1
+    history = client.get("/dashboard/deliveries")
+    assert (
+        "Text fallback" in history.text
+        and reason.value.replace("_", " ").capitalize() in history.text
+    )
+    assert "sensitive upstream details" not in history.text
+
+
+@pytest.mark.parametrize("invalid_png", [False, True])
+def test_invalid_or_rejected_photo_falls_back_once_and_preserves_choice_on_retry(
+    app: Flask, signup: Signup, card_png: bytes, monkeypatch: MonkeyPatch, invalid_png: bool
+) -> None:
+    paths: list[str] = []
+    renders: list[ReviewCardData] = []
+
+    class Renderer:
+        def render_png(self, card: ReviewCardData) -> bytes:
+            renders.append(card)
+            return b"\x89PNG\r\n\x1a\ncorrupt" if invalid_png else card_png
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/sendPhoto":
+            return httpx.Response(
+                400, json={"ok": False, "description": "Bad Request: PHOTO_INVALID_DIMENSIONS"}
+            )
+        if paths.count("/sendMessage") == 1:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 2}})
+
+    class RetryScheduledError(Exception):
+        pass
+
+    def retry(*, exc: Exception, countdown: float) -> None:
+        raise RetryScheduledError
+
+    with app.app_context():
+        claim = _connect_test_claim(app, signup)
+        set_review_card_renderer(app, Renderer())
+        set_telegram_client(
+            app,
+            TelegramClient(
+                "unused",
+                httpx.Client(
+                    base_url="https://api.telegram.test", transport=httpx.MockTransport(handler)
+                ),
+            ),
+        )
+        monkeypatch.setattr(deliver_telegram, "retry", retry)
+        with pytest.raises(RetryScheduledError):
+            cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token))
+        delivery = db.session.get(Delivery, claim.delivery_id)
+        assert delivery is not None and delivery.status == "retrying"
+        assert delivery.fallback_reason == ("invalid_image" if invalid_png else "image_rejected")
+        # An early duplicate cannot bypass the persisted retry delay.
+        assert cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "stale"
+        }
+        from app.tasks import delivery as delivery_tasks
+
+        monkeypatch.setattr(
+            delivery_tasks, "utc_now", lambda: delivery.available_at.replace(tzinfo=UTC)
+        )
+        assert cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "delivered"
+        }
+        assert len(renders) == 1
+        assert paths == (["/sendMessage"] if invalid_png else ["/sendPhoto", "/sendMessage"]) + [
+            "/sendMessage"
+        ]
+
+
+@pytest.mark.parametrize("status", [400, 403, 429, 503])
+def test_photo_non_image_errors_keep_existing_failure_and_retry_behavior(
+    app: Flask, signup: Signup, card_png: bytes, monkeypatch: MonkeyPatch, status: int
+) -> None:
+    paths: list[str] = []
+
+    class Renderer:
+        def render_png(self, card: ReviewCardData) -> bytes:
+            return card_png
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(
+            status,
+            json={
+                "ok": False,
+                "description": "secret upstream message",
+                "parameters": {"retry_after": 12},
+            },
+        )
+
+    class RetryScheduledError(Exception):
+        pass
+
+    def retry(*, exc: Exception, countdown: float) -> None:
+        if status == 429:
+            assert countdown == 12
+        raise RetryScheduledError
+
+    with app.app_context():
+        claim = _connect_test_claim(app, signup)
+        set_review_card_renderer(app, Renderer())
+        set_telegram_client(
+            app,
+            TelegramClient(
+                "unused",
+                httpx.Client(
+                    base_url="https://api.telegram.test", transport=httpx.MockTransport(handler)
+                ),
+            ),
+        )
+        monkeypatch.setattr(deliver_telegram, "retry", retry)
+        if status in (429, 503):
+            with pytest.raises(RetryScheduledError):
+                cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token))
+        else:
+            assert cast(Any, deliver_telegram).run(
+                str(claim.delivery_id), str(claim.lease_token)
+            ) == {"status": "failed"}
+        delivery = db.session.get(Delivery, claim.delivery_id)
+        assert delivery is not None and delivery.fallback_reason is None
+        assert delivery.presentation == "card"
+        assert "secret" not in (delivery.error_message or "")
+        assert paths == ["/sendPhoto"]
+
+
+def test_duplicate_in_flight_task_and_disconnect_do_no_provider_work(
+    app: Flask, signup: Signup
+) -> None:
+    with app.app_context():
+        claim = _connect_test_claim(app, signup)
+        cipher = credential_cipher_from_config(app.config)
+        now = datetime.now(UTC)
+        assert (
+            prepare_claimed_delivery(
+                get_db_session(), claim.delivery_id, claim.lease_token, cipher, now=now
+            )
+            is not None
+        )
+        assert cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "stale"
+        }
+        delivery = db.session.get(Delivery, claim.delivery_id)
+        assert delivery is not None and delivery.attempt_count == 1
+        disconnect_telegram(get_db_session(), delivery.destination.workspace_id)
+        assert cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "stale"
+        }
+
+
+def test_recovery_after_telegram_acceptance_before_success_commit_is_bounded(
+    app: Flask, signup: Signup, card_png: bytes, monkeypatch: MonkeyPatch
+) -> None:
+    sent: list[httpx.Request] = []
+
+    class Renderer:
+        def render_png(self, card: ReviewCardData) -> bytes:
+            return card_png
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent)}})
+
+    def crash(*args: object, **kwargs: object) -> bool:
+        raise RuntimeError("worker lost before commit")
+
+    from app.tasks import delivery as delivery_tasks
+
+    with app.app_context():
+        claim = _connect_test_claim(app, signup)
+        set_review_card_renderer(app, Renderer())
+        set_telegram_client(
+            app,
+            TelegramClient(
+                "unused",
+                httpx.Client(
+                    base_url="https://api.telegram.test", transport=httpx.MockTransport(handler)
+                ),
+            ),
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(delivery_tasks, "record_delivery_success", crash)
+            with pytest.raises(RuntimeError, match="worker lost"):
+                cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token))
+        assert cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "stale"
+        }
+        later = datetime.now(UTC) + timedelta(minutes=6)
+        reclaimed = DeliveryRepository(get_db_session()).claim_due(
+            later, limit=1, lease_duration=timedelta(minutes=5)
+        )[0]
+        assert reclaimed.lease_token != claim.lease_token
+        monkeypatch.setattr(delivery_tasks, "utc_now", lambda: later)
+        assert cast(Any, deliver_telegram).run(
+            str(reclaimed.delivery_id), str(reclaimed.lease_token)
+        ) == {"status": "delivered"}
+        delivery = db.session.get(Delivery, claim.delivery_id)
+        assert delivery is not None and delivery.attempt_count == 2
+        assert delivery.presentation == "card" and len(sent) == 2
+
+
+@pytest.mark.parametrize(
+    "description", ["PHOTO_INVALID_DIMENSIONS", "IMAGE_PROCESS_FAILED", "FILE_TOO_BIG"]
+)
+def test_explicit_photo_rejections_are_classified_without_raw_provider_details(
+    card_png: bytes, description: str
+) -> None:
+    client = TelegramClient(
+        "unused",
+        httpx.Client(
+            base_url="https://api.telegram.test",
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    400, json={"ok": False, "description": "Bad Request: " + description}
+                )
+            ),
+        ),
+    )
+    with pytest.raises(DestinationImageRejectedError) as caught:
+        client.send_photo("123", card_png)
+    assert caught.value.code == "telegram_photo_rejected"
+    assert description not in str(caught.value)
+
+
+def test_photo_network_error_retries_without_text_fallback(card_png: bytes) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("private network details", request=request)
+
+    client = TelegramClient(
+        "unused",
+        httpx.Client(base_url="https://api.telegram.test", transport=httpx.MockTransport(handler)),
+    )
+    with pytest.raises(TransientDestinationError) as caught:
+        client.send_photo("123", card_png)
+    assert caught.value.code == "telegram_unreachable"
+    assert "private" not in str(caught.value)
+
+
+def test_complete_card_snapshot_and_one_message_excerpt_preserve_stored_review() -> None:
+    from app.destinations.service import _review_message  # pyright: ignore[reportPrivateUsage]
+
+    event = NotificationEvent()
+    event.app = MobileApp()
+    event.app.display_name = "App"
+    event.event_type = "review.updated"
+    event.created_at = datetime(2026, 11, 15, tzinfo=UTC)
+    event.payload = {
+        "title": "Full title\n" + "字" * 490,
+        "body": "Line one\n\n" + "🚀" * 9_000,
+        "rating": 4,
+        "provider_created_at": "2026-09-01T00:00:00Z",
+        "provider_updated_at": "2026-11-14T23:45:00Z",
+    }
+    card = build_review_card(event)
+    assert card.title == event.payload["title"]
+    assert card.body == event.payload["body"]
+    assert card.is_edited and card.review_date == "Nov 14, 2026"
+    text = _review_message(event)
+    assert len(text.encode("utf-16-le")) <= 4096 * 2
+    assert text.endswith("[Review excerpt — full review retained in ReviewCourier.]")
+    assert event.payload["body"] == "Line one\n\n" + "🚀" * 9_000
+    event.payload = {**event.payload, "provider_updated_at": None}
+    assert build_review_card(event).review_date == "Nov 15, 2026"
+
+
+def test_telegram_recovery_obeys_persisted_attempt_limit(app: Flask, signup: Signup) -> None:
+    with app.app_context():
+        claim = _connect_test_claim(app, signup)
+        delivery = db.session.get(Delivery, claim.delivery_id)
+        assert delivery is not None
+        delivery.attempt_count = 4
+        db.session.commit()
+        assert cast(Any, deliver_telegram).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "failed"
+        }
+        assert delivery.error_code == "delivery_attempt_limit"
+        assert delivery.attempt_count == 4
+        assert delivery.destination.status == "needs_attention"

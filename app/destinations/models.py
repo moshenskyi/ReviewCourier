@@ -55,6 +55,7 @@ class Destination(db.Model):
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=DestinationStatus.CONNECTED.value
     )
+    # Retained for rollback compatibility. Telegram cards are now automatic.
     review_card_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -151,6 +152,17 @@ class Delivery(db.Model):
             "status IN ('queued', 'sending', 'retrying', 'delivered', 'failed', 'filtered')",
             name="ck_deliveries_status",
         ),
+        CheckConstraint(
+            "presentation IS NULL OR presentation IN ('card', 'text_fallback')",
+            name="ck_deliveries_presentation",
+        ),
+        CheckConstraint(
+            "fallback_reason IS NULL OR (presentation IS NOT NULL AND "
+            "presentation = 'text_fallback' AND fallback_reason IN "
+            "('renderer_busy', 'renderer_unavailable', 'render_failed', 'content_too_large', "
+            "'invalid_image', 'image_rejected'))",
+            name="ck_deliveries_fallback_reason",
+        ),
         UniqueConstraint("event_id", "destination_id", name="uq_deliveries_event_destination"),
         Index("ix_deliveries_due", "status", "available_at", "lease_expires_at"),
         Index("ix_deliveries_destination_created", "destination_id", "created_at"),
@@ -176,6 +188,8 @@ class Delivery(db.Model):
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     provider_message_id: Mapped[str | None] = mapped_column(String(255))
+    presentation: Mapped[str | None] = mapped_column(String(16))
+    fallback_reason: Mapped[str | None] = mapped_column(String(32))
     error_code: Mapped[str | None] = mapped_column(String(64))
     error_message: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(
