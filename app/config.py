@@ -151,8 +151,8 @@ def validate_telegram_config(config: Mapping[str, Any]) -> None:
 def validate_review_card_config(config: Mapping[str, Any]) -> None:
     lock_seconds = config["REVIEW_CARD_RENDER_LOCK_SECONDS"]
     wait_seconds = config["REVIEW_CARD_RENDER_WAIT_SECONDS"]
-    if not isinstance(lock_seconds, int) or not 30 <= lock_seconds <= 300:
-        raise RuntimeError("REVIEW_CARD_RENDER_LOCK_SECONDS must be between 30 and 300.")
+    if not isinstance(lock_seconds, int) or not 60 <= lock_seconds <= 300:
+        raise RuntimeError("REVIEW_CARD_RENDER_LOCK_SECONDS must be between 60 and 300.")
     if not isinstance(wait_seconds, int) or not 0 <= wait_seconds <= 30:
         raise RuntimeError("REVIEW_CARD_RENDER_WAIT_SECONDS must be between 0 and 30.")
 

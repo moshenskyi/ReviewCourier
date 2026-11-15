@@ -228,12 +228,31 @@ that unavoidable window.
 Messages use plain Bot API text without `parse_mode`, so review text cannot inject Telegram
 Markdown or HTML. Link previews are disabled and text is bounded to Telegram's message limit.
 
-Each Telegram destination can opt into review-card images from the dashboard. Test and real
-individual-review deliveries build a length-bounded card DTO, render a 1200×630 PNG from the fixed
-Jinja/CSS template in the Celery worker, and upload it through Telegram `sendPhoto`. The bounded
-plain-text notification remains in the photo caption so the review stays searchable and accessible.
-If the renderer is busy, Redis is unavailable, Chromium fails or the generated PNG is invalid,
-delivery falls back to the equivalent plain-text message without retrying the render.
+Telegram automatically attempts review-card images for existing and new
+Telegram destinations. Test and real individual-review deliveries build a bounded card DTO, render
+a PNG from a fixed Jinja/CSS design in the Celery worker, and upload it through Telegram
+`sendPhoto` with an empty caption. Card height adapts to display the complete review and its
+details at a readable size, within bounded image dimensions. Edited-review cards show an explicit
+label and the latest review-change date.
+
+If the renderer is busy, Redis is unavailable, Chromium fails, the generated PNG is invalid or the
+content exceeds image limits, delivery uses one bounded plain-text message. History distinguishes
+image delivery from text fallback and records a sanitized fallback reason. Telegram rejection
+explicitly attributable to image format or size also switches that delivery to text fallback.
+Rate limits, access failures and network errors use the existing delivery-error and bounded-retry
+rules. A fallback that exceeds one text message uses a clearly marked excerpt while preserving
+the complete stored review. Successful text fallback counts as delivered.
+
+Migration `0010_card_delivery_outcomes` adds nullable presentation/fallback fields without guessing
+historical delivery formats. The legacy card preference is ignored and retained for rollback.
+Fallback choices persist before text sending and survive retries. Image and text sends share the
+provider's at-least-once limitation after acceptance and before success persistence. Task preparation
+serializes competing claims and suppresses in-flight duplicates, expired leases and early retries.
+
+Pause old workers/pollers, apply the migration and deploy the same image to every role. Rollback
+removes the new presentation metadata while preserving destinations, legacy preferences, delivery
+status and provider identifiers. Automated and production-runtime checks pass. Live Telegram and
+phone-readability acceptance remains pending.
 
 ## Email
 

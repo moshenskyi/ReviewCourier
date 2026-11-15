@@ -45,7 +45,7 @@ from app.destinations.schemas import (
     WebhookDestinationConfig,
 )
 from app.destinations.webhook import validate_webhook_url
-from app.rendering.domain import ReviewCardData
+from app.rendering.domain import CardFallbackReason, ReviewCardData
 from app.reviews.models import NotificationEvent
 from app.security.credentials import CredentialCipher, CredentialEncryptionError
 from app.workspaces.models import Workspace
@@ -140,20 +140,6 @@ def connect_telegram_from_update(
 
 def disconnect_telegram(session: Session, workspace_id: UUID) -> bool:
     return disconnect_destination(session, workspace_id, DestinationType.TELEGRAM)
-
-
-def set_review_card_enabled(session: Session, workspace_id: UUID, *, enabled: bool) -> Destination:
-    repository = DestinationRepository(session)
-    destination = repository.get_for_workspace(workspace_id, DestinationType.TELEGRAM.value)
-    if (
-        destination is None
-        or destination.status == DestinationStatus.DISCONNECTED.value
-        or destination.encrypted_config is None
-    ):
-        raise DestinationError("Connect Telegram before changing review-card delivery.")
-    destination.review_card_enabled = enabled
-    repository.commit()
-    return destination
 
 
 def disconnect_destination(
@@ -515,19 +501,25 @@ def prepare_claimed_delivery(
     *,
     now: datetime,
 ) -> TelegramMessage | None:
-    repository = DeliveryRepository(session)
-    delivery = repository.get_claimed(delivery_id, lease_token)
+    delivery = _get_delivery_for_attempt(session, delivery_id, lease_token, now)
     if delivery is None:
-        session.rollback()
         return None
     destination = delivery.destination
     config = decrypt_telegram_config(destination, cipher)
-    if delivery.event is None:
-        text = _test_message()
-        review_card = build_test_review_card() if destination.review_card_enabled else None
-    else:
-        text = _review_message(delivery.event)
-        review_card = build_review_card(delivery.event) if destination.review_card_enabled else None
+    text = _test_message() if delivery.event is None else _review_message(delivery.event)
+    fallback_reason = (
+        CardFallbackReason(delivery.fallback_reason) if delivery.fallback_reason else None
+    )
+    review_card = None
+    if fallback_reason is None:
+        try:
+            review_card = (
+                build_test_review_card()
+                if delivery.event is None
+                else build_review_card(delivery.event)
+            )
+        except ValueError:
+            fallback_reason = CardFallbackReason.CONTENT_TOO_LARGE
     delivery.status = DeliveryStatus.SENDING.value
     delivery.attempt_count += 1
     delivery.last_attempt_at = now
@@ -536,7 +528,45 @@ def prepare_claimed_delivery(
         chat_id=config.chat_id,
         text=text,
         review_card=review_card,
+        fallback_reason=fallback_reason,
     )
+
+
+def _get_delivery_for_attempt(
+    session: Session, delivery_id: UUID, lease_token: UUID, now: datetime
+) -> Delivery | None:
+    delivery = DeliveryRepository(session).get_claimed(delivery_id, lease_token, for_update=True)
+    if (
+        delivery is None
+        or delivery.status not in ("queued", "retrying")
+        or _as_utc(delivery.available_at) > _as_utc(now)
+        or delivery.lease_expires_at is None
+        or _as_utc(delivery.lease_expires_at) <= _as_utc(now)
+        or delivery.destination.status not in ("connected", "retrying", "pending_verification")
+    ):
+        session.rollback()
+        return None
+    if delivery.attempt_count >= 4:
+        raise PermanentDestinationError(
+            "Delivery attempt limit reached.", code="delivery_attempt_limit"
+        )
+    return delivery
+
+
+def record_telegram_presentation(
+    session: Session,
+    delivery_id: UUID,
+    lease_token: UUID,
+    fallback_reason: CardFallbackReason | None,
+) -> bool:
+    delivery = DeliveryRepository(session).get_claimed(delivery_id, lease_token, for_update=True)
+    if delivery is None or delivery.status != DeliveryStatus.SENDING.value:
+        session.rollback()
+        return False
+    delivery.presentation = "text_fallback" if fallback_reason else "card"
+    delivery.fallback_reason = fallback_reason.value if fallback_reason else None
+    session.commit()
+    return True
 
 
 def prepare_claimed_slack_delivery(
@@ -569,20 +599,9 @@ def prepare_claimed_external_delivery(
     *,
     now: datetime,
 ) -> EmailMessage | WebhookMessage | None:
-    delivery = DeliveryRepository(session).get_claimed(delivery_id, lease_token, for_update=True)
-    if (
-        delivery is None
-        or delivery.status not in ("queued", "retrying")
-        or delivery.lease_expires_at is None
-        or _as_utc(delivery.lease_expires_at) <= _as_utc(now)
-        or delivery.destination.status not in ("connected", "retrying", "pending_verification")
-    ):
-        session.rollback()
+    delivery = _get_delivery_for_attempt(session, delivery_id, lease_token, now)
+    if delivery is None:
         return None
-    if delivery.attempt_count >= 4:
-        raise PermanentDestinationError(
-            "Delivery attempt limit reached.", code="delivery_attempt_limit"
-        )
     destination = delivery.destination
     value = _decrypt_destination_config(destination, cipher, destination.type.title())
     try:
@@ -923,23 +942,25 @@ def build_review_card(event: NotificationEvent) -> ReviewCardData:
     payload = cast(Mapping[str, object], event.payload)
     rating_value = payload.get("rating")
     rating = rating_value if isinstance(rating_value, int) and 1 <= rating_value <= 5 else 1
-    title_fallback = (
-        "Updated Google Play review"
-        if event.event_type == "review.updated"
-        else "Google Play review"
-    )
+    is_edited = event.event_type == "review.updated"
     return ReviewCardData(
-        app_name=_clean_text(event.app.display_name, fallback="Google Play app", limit=120),
-        title=_clean_text(payload.get("title"), fallback=title_fallback, limit=180),
-        body=_clean_text(payload.get("body"), fallback="No review text", limit=420),
+        app_name=event.app.display_name,
+        title=_card_text(payload.get("title"), fallback=""),
+        body=_card_text(payload.get("body"), fallback="No review text"),
         rating=rating,
-        author_name=_clean_text(
-            payload.get("author_name"), fallback="Anonymous reviewer", limit=120
+        author_name=_card_text(payload.get("author_name"), fallback="Anonymous reviewer"),
+        app_version_name=_card_text(payload.get("app_version_name"), fallback="") or None,
+        locale=_card_text(payload.get("locale"), fallback="") or None,
+        review_date=_review_date(
+            payload.get("provider_updated_at" if is_edited else "provider_created_at"),
+            event.created_at,
         ),
-        app_version_name=_bounded_optional_text(payload.get("app_version_name"), limit=100),
-        locale=_bounded_optional_text(payload.get("locale"), limit=100),
-        review_date=_review_date(payload.get("provider_created_at"), event.created_at),
+        is_edited=is_edited,
     )
+
+
+def _card_text(value: object, *, fallback: str) -> str:
+    return value.strip() if isinstance(value, str) and value.strip() else fallback
 
 
 def _review_message(event: NotificationEvent) -> str:
@@ -962,14 +983,14 @@ def _format_review_message(
     heading = (
         "Edited Google Play review" if event_type == "review.updated" else "New Google Play review"
     )
-    author = _clean_text(payload.get("author_name"), fallback="Anonymous reviewer", limit=200)
-    title = _clean_text(payload.get("title"), fallback="", limit=300)
-    body = _clean_text(payload.get("body"), fallback="No review text", limit=3000)
+    author = _card_text(payload.get("author_name"), fallback="Anonymous reviewer")
+    title = _card_text(payload.get("title"), fallback="")
+    body = _card_text(payload.get("body"), fallback="No review text")
     metadata = [
         value
         for value in (
-            _optional_text(payload.get("app_version_name")),
-            _optional_text(payload.get("locale")),
+            _card_text(payload.get("app_version_name"), fallback=""),
+            _card_text(payload.get("locale"), fallback=""),
         )
         if value
     ]
@@ -981,22 +1002,13 @@ def _format_review_message(
     lines.extend(("", body))
     if footer:
         lines.extend(("", footer))
-    return "\n".join(lines)[:_MAX_TELEGRAM_TEXT]
-
-
-def _clean_text(value: object, *, fallback: str, limit: int) -> str:
-    if not isinstance(value, str):
-        return fallback
-    normalized = " ".join(value.split())
-    return (normalized or fallback)[:limit]
-
-
-def _optional_text(value: object) -> str | None:
-    return _clean_text(value, fallback="", limit=100) or None
-
-
-def _bounded_optional_text(value: object, *, limit: int) -> str | None:
-    return _clean_text(value, fallback="", limit=limit) or None
+    text = "\n".join(lines)
+    encoded = text.encode("utf-16-le")
+    if len(encoded) <= _MAX_TELEGRAM_TEXT * 2:
+        return text
+    marker = "\n\n[Review excerpt — full review retained in ReviewCourier.]"
+    capacity = _MAX_TELEGRAM_TEXT * 2 - len(marker.encode("utf-16-le"))
+    return encoded[:capacity].decode("utf-16-le", errors="ignore") + marker
 
 
 def _review_date(value: object, fallback: datetime) -> str:

@@ -35,7 +35,6 @@ from app.destinations.service import (
     disconnect_telegram,
     issue_telegram_connect_code,
     queue_test_delivery,
-    set_review_card_enabled,
     verify_destination_email,
 )
 from app.destinations.slack_oauth import get_slack_oauth
@@ -115,27 +114,6 @@ def disconnect() -> ResponseReturnValue:
     _, workspace = context
     disconnect_telegram(get_db_session(), workspace.id)
     flash("Telegram was disconnected and its stored chat configuration was deleted.", "success")
-    return redirect(url_for("destinations.index"))
-
-
-@destinations.post("/dashboard/destinations/telegram/review-card")
-@login_required
-@limiter.limit("10 per hour")
-def update_telegram_review_card() -> ResponseReturnValue:
-    context = _context()
-    if context is None:
-        return redirect(url_for("auth.verify_email"))
-    _, workspace = context
-    raw_enabled = request.form.get("enabled")
-    if raw_enabled not in {"0", "1"}:
-        abort(400)
-    try:
-        set_review_card_enabled(get_db_session(), workspace.id, enabled=raw_enabled == "1")
-    except DestinationError as error:
-        flash(str(error), "error")
-    else:
-        state = "enabled" if raw_enabled == "1" else "disabled"
-        flash(f"Telegram review cards {state}.", "success")
     return redirect(url_for("destinations.index"))
 
 

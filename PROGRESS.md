@@ -4,63 +4,64 @@
 > Update it at the end of every substantial implementation session.
 > Completed prior milestones and dated session logs live in `WORK_HISTORY.md`.
 
-Last updated: **2026-11-14**
+Last updated: **2026-11-15**
 
 ## Current status
 
 **Phase:** Implementation  
-**Current milestone:** Milestone 5 — Slack + Email + Webhook, resumed after Milestone 6
+**Current milestone:** Milestone 6 — Review-card rendering
 
-**Code status:** The Milestone 5 implementation is complete in the uncommitted working tree.
-Verified email and signed generic webhooks reuse the durable delivery pipeline. Existing
-Milestone 6 review-card changes are retained. Staging/live acceptance remains pending.
-Forgot-password/password-reset implementation is also complete, with migration
-`0009_password_reset` applied to the local Compose database and rebuilt web/worker services
-running. Staging email-link acceptance remains pending.
+**Code status:** Milestone 6 is implemented in the working tree. Telegram automatically attempts
+caption-free, adaptive-height cards for existing and new destinations. Complete event-snapshot
+content, edited-review labels/dates, bounded text fallback and durable presentation outcomes are
+covered by tests. Live Telegram and phone-readability acceptance remains pending.
+
+Milestone 5 and forgot-password implementation remain complete. Their live/staging checks are
+carried forward below. The local Compose database currently has migrations through
+`0009_password_reset`. Apply `0010_card_delivery_outcomes` before deploying the updated app.
+
+Release scope focuses on validating and shipping the existing individual-review delivery path.
+Daily digest is deferred until after the first release.
 
 ### Completed
 
-- [x] Added tenant-scoped email connect, verification, test and disconnect flows. Destinations
-  remain inactive until a single-use eight-digit code is verified, with 30-minute expiry and
-  ten failed attempts. Verification messages use the durable delivery queue and stable Resend
-  idempotency keys, with identifiers-only Celery messages.
-- [x] Added generic webhook connect, test and disconnect flows, encrypted endpoint/signing
-  configuration and a one-time, non-cacheable signing-secret display.
-- [x] Added timestamped HMAC-SHA-256 JSON deliveries with stable event/delivery identifiers,
-  normalized review snapshots and bounded payloads.
-- [x] Enforced HTTPS/443, all-answer DNS/IP validation, pinned public-IP connections with verified
-  hostname TLS, IPv6 transition/metadata blocking, disabled redirects/proxies, zero response-body
-  reads, socket/task deadlines and bounded persisted retry attempts.
-- [x] Added email/webhook dispatch, verification-message history, inactive-address filtering,
-  stale/duplicate-claim suppression and expired in-flight lease recovery to the existing pipeline.
-- [x] Verified reversible `0008_email_webhook` migration on PostgreSQL 17, schema/model agreement,
-  competing delivery sessions and preservation of existing Slack/user/workspace data on rollback.
-- [x] Ruff lint/format, strict Pyright, all 136 tests, full Python/npm dependency audits,
-  history/current-source secret scans, CSS build and Compose validation pass. Chromium verified
-  destination forms at desktop/mobile widths without horizontal overflow.
-- [x] Built and smoke-tested the production image, including the new destination routes, patched
-  runtime and Celery deadlines. The built-in Docker builder recovered the initial registry timeout.
-- [x] Updated vulnerable existing runtime/build/development dependency pins to published fixes.
-  Resend remains the existing email provider and no new application dependency was added.
-- [x] Added forgot-password and reset forms, generic email-request confirmations, CSRF and
-  per-IP/per-account rate limits. Reset links expire after 30 minutes and use URL fragments
-  plus a same-origin script to keep tokens out of request URLs, logs and referrers.
-- [x] Added digest-only reset challenges, supersession, atomic single-use consumption and
-  session-version revocation. Existing UUID-only sessions work until the first reset. Email
-  verification status is preserved and password resets return the user to normal login.
-- [x] Reused the existing Resend adapter and Celery infrastructure with identifier-only tasks,
-  stable reset links/idempotency keys, four persisted attempts and stale/sent-task suppression.
-- [x] Verified password reset in Chromium at desktop/mobile widths, including actual CSRF form
-  submissions, controlled email-link navigation, old/new password login, session revocation,
-  replay rejection and token-free request URLs/referrers. PostgreSQL 17 verified competing
-  reset transactions, schema/model agreement and reversible migration with preserved user,
-  password and workspace data. All 154 tests, Ruff, strict Pyright and CSS build pass.
-- [x] Updated the running local Compose app through migrations `0008_email_webhook` and
-  `0009_password_reset`. Verified the visible forgot-password login link and request form
-  through Caddy at desktop/mobile widths, healthy readiness and worker task registration.
+- [x] Made Telegram cards automatic for connect confirmations, dashboard tests and individual new/
+  edited reviews, including existing destinations whose legacy card setting is false. Removed
+  the settings route/control and retained the old column/value for rollback compatibility.
+- [x] Preserved complete title/body and available metadata in escaped, bounded card DTOs built
+  from event snapshots. Edited cards show “Edited review” with the snapshot's latest provider
+  change date, falling back to the event observation date, displayed in UTC.
+- [x] Replaced fixed-height clipping with a consistent 1200px width, readable typography and
+  adaptive height capped at 2400px. Preserved multiline content, long-word wrapping, CJK,
+  right-to-left text and emoji. Browser JavaScript/service workers and outbound requests are
+  disabled. PNGs remain transient worker memory.
+- [x] Added bounded PNG structure/CRC/dimension/decompression validation. Renderer capacity,
+  Redis/browser failures, invalid images, oversized content and explicit Telegram image-format/
+  size rejection produce one plain-text fallback with an allowlisted reason. Oversized text
+  carries a visible excerpt marker within 4096 UTF-16 code units, preserving stored content.
+- [x] Persisted card/text-fallback decisions before sending. Text fallback survives task retry
+  and lease recovery, with delivered status and sanitized reasons shown in workspace history.
+  Telegram rate/access/network failures retain bounded retry/needs-attention behavior.
+- [x] Serialized Telegram task preparation and checked active state, retry availability, lease
+  expiry and persisted attempt limits. Duplicate in-flight tasks and disconnected/stale claims
+  are suppressed. Telegram tasks have 40s soft/45s hard deadlines below the minimum 60s render
+  lease. Reused the attempt guard for the existing email/webhook preparation path.
+- [x] Verified production Chromium multilingual/full-text rendering, dimensions, injection escaping,
+  overflow fallback and real Redis concurrency exclusion. PostgreSQL 17 verified reversible
+  `0010_card_delivery_outcomes`, model agreement, preserved users/destinations/delivery status/
+  legacy preferences on rollback, and competing-session duplicate suppression.
+- [x] Covered polling-to-card new/edited snapshots, one-message fallback, explicit image rejection,
+  retry persistence, duplicate suppression and worker loss after Telegram acceptance. The latter
+  confirms the remaining at-least-once duplicate window described below.
+
+- [x] All 180 tests, Ruff format/lint, strict Pyright, CSS build and Compose validation pass.
+  Built the production image and verified authenticated destination/history UI at desktop and
+  mobile widths without page overflow.
 
 ### In progress
 
+- [ ] Complete live Telegram test/new-review/edited-review/forced-fallback acceptance in a
+  controlled chat, including phone readability and matching delivery-history outcomes.
 - [ ] Deploy the updated image and migrations to staging and complete live Slack, email and
   webhook connect/verify/test/real-review/disconnect acceptance.
 - [ ] Complete forgot-password acceptance using a real staging Resend email link.
@@ -68,7 +69,7 @@ running. Staging email-link acceptance remains pending.
 ### Not started
 
 - [ ] Show/hide password on login and registration, as planned in `docs/ROADMAP.md`.
-- [ ] Daily digest.
+- [ ] Daily digest — deferred until after the first release.
 - [ ] Billing.
 - [ ] Production deployment/hardening.
 - [ ] DDoS protection before public launch, as planned under Milestone 9 in `docs/ROADMAP.md`.
@@ -76,23 +77,19 @@ running. Staging email-link acceptance remains pending.
 
 ## Next actions
 
-1. Prepare Railway web, worker and poller roles using `docs/RAILWAY.md`, with poller cron
-   `0 17 * * *` UTC. Pause old workers/pollers, apply migrations through `0008_email_webhook`,
-   then apply `0009_password_reset` and deploy the same image to all roles before accepting
-   new destination connections or password-reset requests.
-2. Configure the Slack app callback and complete a live connect/test/review/disconnect pass.
-3. Verify an email destination through the configured Resend sender, deliver a test and a real
-   review, inspect history and confirm disconnect stops subsequent sends.
-4. Connect a controlled public webhook receiver, save the one-time signing secret, verify the
-   signature/timestamp/delivery-ID contract and exercise retries plus disconnect.
-5. Run `flask --app wsgi:app telegram configure` in the deployed web environment and complete
-   the outstanding Telegram review-card opt-in/test/real-review/disable pass.
-6. Complete the full live acceptance path using a real Google Play app and destination.
-7. Start Milestone 7 — Daily digest.
-8. Complete forgot-password staging email-link acceptance and the planned show/hide password
-   controls on login and registration before public launch.
-9. Complete Milestone 9 DDoS protection before public launch, including upstream mitigation,
-   origin restrictions, shared rate limits, monitoring and bounded staging-load acceptance.
+1. Pause old workers/pollers, apply `0010_card_delivery_outcomes`, and deploy the same image to
+   web, worker and poller roles. Staging must also have prior migrations through
+   `0009_password_reset`. Rollback removes only the new presentation/fallback metadata and
+   restores the prior runtime's stored opt-in values.
+2. Complete live Telegram test, new-review, edited-review and forced-text-fallback checks in a
+   controlled chat, compare delivery history and confirm phone readability. A controlled target
+   chat was requested during implementation.
+3. Complete carried-forward Milestone 5 staging Slack/email/webhook acceptance and real Resend
+   password-reset email-link acceptance. Follow `docs/RAILWAY.md` for deployment and the daily
+   poller cron `0 17 * * *` UTC.
+4. Complete the first full live Google Play acceptance path and resolve release-blocking issues
+   in the existing features. Resume Milestone 7 — Daily digest after the first release.
+5. Complete planned show/hide password controls and Milestone 9 DDoS protection before public launch.
 
 ## Known assumptions / unresolved decisions
 
@@ -163,7 +160,7 @@ running. Staging email-link acceptance remains pending.
 - Delivery rows are created in the same transaction as review-event persistence. Web actions and
   the cron poller dispatch them with five-minute leases; transient Telegram failures retry up to
   four attempts through Celery with jitter or provider `retry_after` guidance.
-- Telegram `sendMessage` has no caller-provided idempotency key. A crash after provider acceptance
+- Telegram `sendMessage` and `sendPhoto` have no caller-provided idempotency key. A crash after provider acceptance
   but before the success commit can therefore duplicate a message; durable leases prevent
   concurrent attempts and bound this provider limitation.
 - Slack uses one channel-bound incoming webhook per workspace and requests only the
@@ -182,15 +179,31 @@ running. Staging email-link acceptance remains pending.
   at-least-once across a crash after remote acceptance and before the success commit.
 - Migration `0008_email_webhook` rollback removes email/webhook destinations and associated
   challenges/rules/delivery history. Existing Slack/Telegram destinations remain representable.
-- Review cards are an opt-in setting on each Telegram destination and default off after migration.
-  Slack incoming webhooks remain text-only because they cannot accept binary file uploads.
-- Rendering is transient in the delivery worker: generated images are never stored. A Redis lock
-  admits one Chromium render at a time, expires after 60 seconds and waits at most three seconds;
-  failure at any point preserves delivery by sending the existing bounded text instead.
+- Telegram cards are automatic and caption-free. The legacy `review_card_enabled` column is
+  ignored by this runtime and retained unchanged for rollback compatibility. Historical delivery
+  presentation stays unknown. New outcomes are persisted by `0010_card_delivery_outcomes`.
+- Rendering is transient worker work. A Redis lock admits one Chromium render, defaults to a
+  60-second lease and waits at most three seconds. Lock configuration now requires 60–300 seconds
+  so the lease exceeds the Telegram task's 45-second hard deadline. Renderer input and output
+  dimensions, compressed PNG bytes and decompressed scanlines are bounded.
+- Images are 1200px wide and at most 2400px tall. Longer content uses one marked text excerpt
+  within 4096 UTF-16 code units. Complete review/event snapshots remain stored. Image-only messages
+  reduce searchability and screen-reader access, as documented in `docs/UX.md`.
+- Text fallback reasons are an allowlist of renderer busy/unavailable, rendering failure, content
+  too large, invalid image and explicit image rejection. The selected fallback persists before
+  sending so a retry cannot repeatedly upload an already rejected image. Uncertain network or
+  provider failures continue through the normal retry path.
+- Telegram acceptance followed by worker loss before success persistence can duplicate a card or
+  fallback. The recovery test demonstrates this provider idempotency limitation. Durable leases,
+  serialized preparation and four persisted attempts bound concurrency and retry behavior.
+- Google's API documents no maximum review-text length. The adapter's existing 10,000-character
+  input bound and renderer's pixel-height cap govern overflow. Slack output sizing remains a
+  separate implementation finding from the earlier design review.
 
 ## Blockers
 
-Staging/live provider acceptance, including real password-reset email links, is pending.
+Staging/live provider acceptance, including Milestone 6 phone readability and real password-reset
+email links, is pending.
 It requires the configured provider credentials
 and a controlled webhook receiver. Validation used controlled provider boundaries, PostgreSQL
 17, Chromium and the production image. Hosted GitHub Actions and real-domain TLS issuance

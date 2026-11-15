@@ -398,6 +398,7 @@ def test_task_retries_then_stops_with_sanitized_error(
         delivery = db.session.get(Delivery, delivery_id)
         assert delivery is not None and delivery.status == "retrying" and retries
         delivery.attempt_count = 3
+        delivery.available_at = datetime.now(UTC)
         db.session.commit()
         assert cast(Any, deliver_external).run(str(delivery_id), str(token)) == {"status": "failed"}
         assert delivery.status == "failed" and delivery.destination.status == "needs_attention"

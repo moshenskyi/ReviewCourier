@@ -4,7 +4,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
+import httpx
 from flask import Flask
+from pytest import MonkeyPatch
 from werkzeug.test import TestResponse
 
 from app.apps.domain import AppStatus
@@ -21,9 +23,9 @@ from app.destinations.service import (
     connect_webhook,
     issue_telegram_connect_code,
     prepare_claimed_delivery,
-    set_review_card_enabled,
     verify_destination_email,
 )
+from app.destinations.telegram import TelegramClient, set_telegram_client
 from app.destinations.webhook import WebhookClient, set_webhook_client
 from app.extensions import db, get_db_session
 from app.providers.domain import ConnectionStatus, ProviderType
@@ -31,13 +33,15 @@ from app.providers.errors import ConnectionNeedsAttentionError, TransientProvide
 from app.providers.google_play.schemas import OAuthCredential, ReviewsListResponse
 from app.providers.models import ProviderConnection
 from app.providers.service import connect_google_play, credential_cipher_from_config
+from app.rendering.domain import ReviewCardData
+from app.rendering.review_card import set_review_card_renderer
 from app.reviews.models import NotificationEvent, Review
 from app.reviews.polling import (
     poll_google_play_app,
     record_attention_required,
     record_transient_poll_failure,
 )
-from app.tasks.delivery import deliver_external
+from app.tasks.delivery import deliver_external, deliver_telegram
 from app.workspaces.models import Workspace
 
 Signup = Callable[..., TestResponse]
@@ -250,7 +254,6 @@ def test_poll_creates_durable_deliveries_for_connected_telegram(app: Flask, sign
             "secret",
             credential_cipher_from_config(app.config),
         )
-        set_review_card_enabled(get_db_session(), workspace.id, enabled=True)
         confirmation = db.session.scalar(db.select(Delivery).where(Delivery.event_id.is_(None)))
         assert confirmation is not None
         db.session.delete(confirmation)
@@ -374,7 +377,7 @@ def test_permission_failure_stops_polling_and_exposes_sanitized_health(
 
 
 def test_polling_delivers_created_and_edited_reviews_to_email_and_webhook(
-    app: Flask, signup: Signup
+    app: Flask, signup: Signup, monkeypatch: MonkeyPatch
 ) -> None:
     emails: list[EmailMessage] = []
     webhooks: list[WebhookMessage] = []
@@ -448,6 +451,9 @@ def test_polling_delivers_created_and_edited_reviews_to_email_and_webhook(
             now=now + timedelta(seconds=2),
         )
         assert second.updated == 1 and second.unchanged == 1
+        from app.tasks import delivery as delivery_tasks
+
+        monkeypatch.setattr(delivery_tasks, "utc_now", lambda: now + timedelta(seconds=3))
         claims = DeliveryRepository(session).claim_due(
             now + timedelta(seconds=3), limit=10, lease_duration=timedelta(minutes=5)
         )
@@ -464,3 +470,90 @@ def test_polling_delivers_created_and_edited_reviews_to_email_and_webhook(
         assert payload["data"]["app"]["package_name"] == "com.example.polling"
         history = DeliveryRepository(session).list_for_workspace(mobile_app.workspace_id)
         assert len(history) == 5 and all(delivery.status == "delivered" for delivery in history)
+
+
+def test_polling_delivers_new_and_edited_event_snapshots_as_automatic_cards(
+    app: Flask, signup: Signup, card_png: bytes, monkeypatch: MonkeyPatch
+) -> None:
+    cards: list[ReviewCardData] = []
+    paths: list[str] = []
+
+    class Renderer:
+        def render_png(self, card: ReviewCardData) -> bytes:
+            cards.append(card)
+            return card_png
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        assert b"New Google Play review" not in request.content
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(paths)}})
+
+    with app.app_context():
+        mobile_app = _connected_app(app, signup)
+        session = get_db_session()
+        cipher = credential_cipher_from_config(app.config)
+        issue = issue_telegram_connect_code(session, mobile_app.workspace_id, "secret")
+        connect_telegram_from_update(
+            session,
+            TelegramUpdate.model_validate(
+                {
+                    "update_id": 1,
+                    "message": {
+                        "message_id": 1,
+                        "text": f"/connect {issue.code}",
+                        "chat": {"id": 123, "type": "private"},
+                    },
+                }
+            ),
+            "secret",
+            cipher,
+        )
+        confirmation = session.scalar(db.select(Delivery))
+        assert confirmation is not None
+        session.delete(confirmation)
+        session.commit()
+        now = datetime.now(UTC)
+        for step, text in enumerate(("Title\tOriginal\n" + "字" * 500, "Title\tEdited review")):
+            mobile_app.next_poll_at = now
+            session.commit()
+            claim = AppRepository(session).claim_due(
+                now + timedelta(seconds=step), limit=1, lease_duration=timedelta(minutes=15)
+            )[0]
+            poll_google_play_app(
+                session,
+                mobile_app.id,
+                claim.lease_token,
+                cipher,
+                PagedReviewsClient(text, 1_700_000_000 + step * 86400),
+                StaticTokenRefresher(),
+                now=now + timedelta(seconds=step),
+            )
+        set_review_card_renderer(app, Renderer())
+        set_telegram_client(
+            app,
+            TelegramClient(
+                "unused",
+                httpx.Client(
+                    base_url="https://api.telegram.test", transport=httpx.MockTransport(handler)
+                ),
+            ),
+        )
+        from app.tasks import delivery as delivery_tasks
+
+        monkeypatch.setattr(delivery_tasks, "utc_now", lambda: now + timedelta(seconds=3))
+        claims = DeliveryRepository(session).claim_due(
+            now + timedelta(seconds=3), limit=10, lease_duration=timedelta(minutes=5)
+        )
+        assert len(claims) == 3
+        for delivery_claim in claims:
+            assert cast(Any, deliver_telegram).run(
+                str(delivery_claim.delivery_id), str(delivery_claim.lease_token)
+            ) == {"status": "delivered"}
+        assert paths == ["/sendPhoto"] * 3
+        assert any(card.body == "Original\n" + "字" * 500 and not card.is_edited for card in cards)
+        edited = [card for card in cards if card.is_edited]
+        assert len(edited) == 1 and edited[0].body == "Edited review"
+        assert edited[0].review_date == "Nov 15, 2023"
+        history = DeliveryRepository(session).list_for_workspace(mobile_app.workspace_id)
+        assert all(row.status == "delivered" and row.presentation == "card" for row in history)
+        assert DeliveryRepository(session).list_for_workspace(uuid4()) == []

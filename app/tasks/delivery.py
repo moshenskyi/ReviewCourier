@@ -12,10 +12,11 @@ from flask import current_app
 from sqlalchemy.orm import Session
 
 from app.clock import utc_now
-from app.destinations.domain import EmailMessage
+from app.destinations.domain import DeliveryResult, EmailMessage, TelegramMessage
 from app.destinations.email import get_email_client
 from app.destinations.errors import (
     DestinationError,
+    DestinationImageRejectedError,
     DestinationRateLimitedError,
     PermanentDestinationError,
     TransientDestinationError,
@@ -28,12 +29,14 @@ from app.destinations.service import (
     prepare_claimed_slack_delivery,
     record_delivery_failure,
     record_delivery_success,
+    record_telegram_presentation,
 )
 from app.destinations.slack import get_slack_client
-from app.destinations.telegram import get_telegram_client
+from app.destinations.telegram import TelegramClient, get_telegram_client
 from app.destinations.webhook import get_webhook_client
 from app.extensions import get_db_session
 from app.providers.service import credential_cipher_from_config
+from app.rendering.domain import CardFallbackReason
 from app.rendering.review_card import ReviewCardRenderError, get_review_card_renderer
 from app.security.credentials import CredentialEncryptionError
 from app.tasks.celery_app import celery_app
@@ -75,6 +78,8 @@ def schedule_due_deliveries() -> int:
     bind=True,
     name="app.tasks.delivery.deliver_telegram",
     max_retries=_MAX_ATTEMPTS - 1,
+    soft_time_limit=40,
+    time_limit=45,
     ignore_result=True,
 )
 def deliver_telegram(task: Task, delivery_id_value: str, lease_token_value: str) -> dict[str, str]:
@@ -93,33 +98,24 @@ def deliver_telegram(task: Task, delivery_id_value: str, lease_token_value: str)
         if message is None:
             return {"status": "stale"}
         telegram = get_telegram_client(current_app)
-        if message.review_card is None:
-            result = telegram.send_message(message.chat_id, message.text)
-        else:
-            try:
-                photo = get_review_card_renderer(current_app).render_png(message.review_card)
-            except ReviewCardRenderError:
-                current_app.logger.warning(
-                    "Review card rendering failed; falling back to text delivery."
-                )
-                result = telegram.send_message(message.chat_id, message.text)
-            else:
-                result = telegram.send_photo(
-                    message.chat_id,
-                    photo,
-                    message.text,
-                )
+        result = _send_telegram_notification(session, delivery_id, lease_token, telegram, message)
+        if result is None:
+            return {"status": "stale"}
     except CredentialEncryptionError:
         error = PermanentDestinationError(
             "Stored Telegram configuration could not be read.",
             code="credential_decryption_failed",
         )
-        record_delivery_failure(session, delivery_id, lease_token, error, now=now, retry_in=None)
+        record_delivery_failure(
+            session, delivery_id, lease_token, error, now=utc_now(), retry_in=None
+        )
         return {"status": "failed"}
-    except DestinationError as error:
+    except (DestinationError, SoftTimeLimitExceeded) as error:
+        if isinstance(error, SoftTimeLimitExceeded):
+            error = TransientDestinationError("Delivery timed out.", code="delivery_timeout")
         retry_in = _retry_delay(session, delivery_id, error)
         record_delivery_failure(
-            session, delivery_id, lease_token, error, now=now, retry_in=retry_in
+            session, delivery_id, lease_token, error, now=utc_now(), retry_in=retry_in
         )
         if retry_in is None:
             return {"status": "failed"}
@@ -132,6 +128,35 @@ def deliver_telegram(task: Task, delivery_id_value: str, lease_token_value: str)
         now=utc_now(),
     )
     return {"status": "delivered"}
+
+
+def _send_telegram_notification(
+    session: Session,
+    delivery_id: UUID,
+    lease_token: UUID,
+    telegram: TelegramClient,
+    message: TelegramMessage,
+) -> DeliveryResult | None:
+    fallback_reason = message.fallback_reason
+    if message.review_card is not None:
+        try:
+            photo = get_review_card_renderer(current_app).render_png(message.review_card)
+            if not record_telegram_presentation(session, delivery_id, lease_token, None):
+                return None
+            return telegram.send_photo(message.chat_id, photo)
+        except ReviewCardRenderError as error:
+            fallback_reason = error.reason
+        except DestinationImageRejectedError as error:
+            fallback_reason = (
+                CardFallbackReason.INVALID_IMAGE
+                if error.code == "telegram_invalid_photo"
+                else CardFallbackReason.IMAGE_REJECTED
+            )
+    assert fallback_reason is not None
+    if not record_telegram_presentation(session, delivery_id, lease_token, fallback_reason):
+        return None
+    current_app.logger.info("Telegram text fallback. reason=%s", fallback_reason.value)
+    return telegram.send_message(message.chat_id, message.text)
 
 
 @celery_app.task(

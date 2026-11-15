@@ -1,5 +1,8 @@
 # Roadmap
 
+The first release prioritizes validation and release readiness for the existing individual-review
+delivery path. Daily digest is scheduled after the first release.
+
 ## Milestone 0 — Bootstrap
 
 - Flask app factory.
@@ -92,16 +95,55 @@ This milestone must complete the first end-to-end customer value path.
 
 - Jinja HTML/CSS;
 - Playwright;
-- optional card attachment;
+- card attachments for Telegram individual-review and test notifications;
 - renderer concurrency limit;
-- graceful text-only fallback.
+- best-effort rendering with prompt text-only fallback when rendering is unavailable;
+- delivery history that distinguishes card delivery from text fallback.
 
-## Milestone 7 — Daily digest
+### Agreed delivery behavior
 
-- timezone;
-- aggregation;
-- digest scheduling;
-- digest template.
+Implemented with migration `0010_card_delivery_outcomes`. Automated tests and production-runtime
+checks cover the behavior below. Live Telegram delivery and phone-readability acceptance remain
+pending.
+
+- Telegram automatically attempts a card for each individual-review and test notification.
+  Card delivery is the standard presentation and has no customer-controlled enable/disable toggle.
+  This applies to existing destinations, including those with the old card setting disabled.
+- Send one image per review with an empty caption. Include the complete review and its details
+  inside the image.
+- Keep one consistent card design and width, with height adapting to fit the full review at a
+  readable font size. Include app name, rating, author, date, title and available version/language
+  metadata. Verify multilingual readability.
+- Bound image dimensions and rendering resources. Content that exceeds the rendering limits
+  uses one text-fallback message.
+- Edited-review cards explicitly display “Edited review” and the latest review-change date.
+- When Telegram explicitly rejects the image format or size, switch that delivery to text
+  fallback. Rate limits, access failures and network errors follow the existing delivery-error
+  and bounded-retry rules.
+- Keep fallback delivery to one text message. If the review exceeds that message's capacity,
+  send a clearly marked excerpt and retain the complete review in storage.
+- Record image delivery or text fallback with a sanitized fallback reason in delivery history.
+  A successful text fallback counts as a delivered review.
+
+### Acceptance checks
+
+- Existing and new Telegram destinations automatically deliver caption-free cards through the
+  normal test and real-review entry points, including destinations with the old setting disabled.
+- Render short and 500-character reviews, title/body combinations, multiline text, long words,
+  CJK, right-to-left text and emoji. Verify complete readable text and bounded image dimensions
+  using the production Chromium runtime.
+- Edited-review cards show the correct label, event-snapshot content and latest review-change
+  date. Missing optional metadata is handled gracefully.
+- Exercise concurrent rendering, a busy renderer, Redis failure, browser failure, oversized
+  content, invalid PNGs and explicit image-upload rejection. Each fallback records its reason
+  and produces one bounded text message with visible truncation when required.
+- Verify retry and claim recovery, duplicate-task suppression, workspace isolation, disconnect
+  behavior and migration/rollback safety. Cover recovery after Telegram acceptance and before
+  the success commit, and document the remaining duplicate-delivery risk.
+- Verify untrusted review text stays escaped, browser resources remain bounded and generated
+  images remain transient worker data.
+- Complete live Telegram test, new-review, edited-review and forced-text-fallback acceptance,
+  checking actual phone readability and matching delivery-history outcomes.
 
 ## Milestone 8 — Billing
 
@@ -144,6 +186,15 @@ Complete before public launch.
   and verify legitimate login, OAuth and webhook flows remain usable at the tested load.
 
 ## Post-MVP
+
+### Milestone 7 — Daily digest
+
+Deferred until after the first release.
+
+- timezone;
+- aggregation;
+- digest scheduling;
+- digest template.
 
 ### V1.1
 

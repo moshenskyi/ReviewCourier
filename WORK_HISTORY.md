@@ -3,6 +3,48 @@
 > Archived completed work and session history. Keep PROGRESS.md limited to the current milestone.
 > Move the prior milestone's completed items here before starting a new milestone.
 
+## Completed during Milestone 5 and auth follow-up before the Milestone 6 revision
+
+- [x] Added tenant-scoped email connect, verification, test and disconnect flows. Destinations
+  remain inactive until a single-use eight-digit code is verified, with 30-minute expiry and
+  ten failed attempts. Verification messages use the durable delivery queue and stable Resend
+  idempotency keys, with identifiers-only Celery messages.
+- [x] Added generic webhook connect, test and disconnect flows, encrypted endpoint/signing
+  configuration and a one-time, non-cacheable signing-secret display.
+- [x] Added timestamped HMAC-SHA-256 JSON deliveries with stable event/delivery identifiers,
+  normalized review snapshots and bounded payloads.
+- [x] Enforced HTTPS/443, all-answer DNS/IP validation, pinned public-IP connections with verified
+  hostname TLS, IPv6 transition/metadata blocking, disabled redirects/proxies, zero response-body
+  reads, socket/task deadlines and bounded persisted retry attempts.
+- [x] Added email/webhook dispatch, verification-message history, inactive-address filtering,
+  stale/duplicate-claim suppression and expired in-flight lease recovery to the existing pipeline.
+- [x] Verified reversible `0008_email_webhook` migration on PostgreSQL 17, schema/model agreement,
+  competing delivery sessions and preservation of existing Slack/user/workspace data on rollback.
+- [x] Ruff lint/format, strict Pyright, all 136 tests, full Python/npm dependency audits,
+  history/current-source secret scans, CSS build and Compose validation pass. Chromium verified
+  destination forms at desktop/mobile widths without horizontal overflow.
+- [x] Built and smoke-tested the production image, including the new destination routes, patched
+  runtime and Celery deadlines. The built-in Docker builder recovered the initial registry timeout.
+- [x] Updated vulnerable existing runtime/build/development dependency pins to published fixes.
+  Resend remains the existing email provider and no new application dependency was added.
+- [x] Added forgot-password and reset forms, generic email-request confirmations, CSRF and
+  per-IP/per-account rate limits. Reset links expire after 30 minutes and use URL fragments
+  plus a same-origin script to keep tokens out of request URLs, logs and referrers.
+- [x] Added digest-only reset challenges, supersession, atomic single-use consumption and
+  session-version revocation. Existing UUID-only sessions work until the first reset. Email
+  verification status is preserved and password resets return the user to normal login.
+- [x] Reused the existing Resend adapter and Celery infrastructure with identifier-only tasks,
+  stable reset links/idempotency keys, four persisted attempts and stale/sent-task suppression.
+- [x] Verified password reset in Chromium at desktop/mobile widths, including actual CSRF form
+  submissions, controlled email-link navigation, old/new password login, session revocation,
+  replay rejection and token-free request URLs/referrers. PostgreSQL 17 verified competing
+  reset transactions, schema/model agreement and reversible migration with preserved user,
+  password and workspace data. All 154 tests, Ruff, strict Pyright and CSS build pass.
+- [x] Updated the running local Compose app through migrations `0008_email_webhook` and
+  `0009_password_reset`. Verified the visible forgot-password login link and request form
+  through Caddy at desktop/mobile widths, healthy readiness and worker task registration.
+
+
 ## Completed during Milestone 6
 
 - [x] Tenant-scoped Telegram review-card opt-in is persisted disabled-by-default and exposed on the

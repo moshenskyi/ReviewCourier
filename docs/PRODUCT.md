@@ -25,7 +25,7 @@ Required:
 - review polling;
 - new + edited review detection;
 - filters by rating and available locale/country metadata;
-- daily digest;
+- individual new/edited review notifications;
 - destinations:
   - Slack;
   - Discord;
@@ -40,6 +40,7 @@ Required:
 
 ## Non-goals for MVP
 
+- daily digest, deferred until after the first release;
 - Apple App Store;
 - AI sentiment/summaries;
 - suggested/automatic replies;
@@ -51,10 +52,13 @@ Required:
 
 ## Delivery modes
 
-Initial:
+The first release sends one message per matching new or edited review to each connected
+destination after polling. Daily digest aggregation and scheduling are planned after release.
+
+Polling-frequency options remain a pricing hypothesis:
 
 ```text
-Daily digest
+Daily polling
 Hourly          paid
 15 minutes      higher paid tier / later validation
 ```
@@ -70,7 +74,7 @@ Per app → destination rule:
 - notify new reviews;
 - notify edited reviews;
 - locale/country when available;
-- digest vs individual delivery.
+- digest vs individual delivery after the first release.
 
 ## Product principles
 
@@ -89,7 +93,7 @@ FREE
 $0
 1 app
 1 destination
-daily digest
+individual review notifications
 7-day delivery history
 
 INDIE
@@ -125,7 +129,7 @@ Near-term differentiators:
 - clean onboarding;
 - beautiful optional review cards;
 - multiple destinations without per-route pricing;
-- useful daily digests;
+- useful daily digests after the first release;
 - transparent pricing;
 - excellent webhook support.
 

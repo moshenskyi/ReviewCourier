@@ -69,6 +69,7 @@ class TelegramErrorResponse(BaseModel):
 
     ok: bool
     error_code: int | None = None
+    description: str | None = Field(default=None, max_length=4096)
     parameters: TelegramErrorParameters | None = None
 
 
