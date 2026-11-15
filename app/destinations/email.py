@@ -30,6 +30,8 @@ class EmailClient:
             "subject": message.subject,
             "text": message.text,
         }
+        if message.html is not None:
+            payload["html"] = message.html
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Idempotency-Key": message.idempotency_key,

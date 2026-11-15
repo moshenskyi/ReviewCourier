@@ -1,30 +1,38 @@
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
 import httpx
 from flask import Flask
+from flask.testing import FlaskClient
 from pytest import MonkeyPatch
 from werkzeug.test import TestResponse
 
 from app.apps.domain import AppStatus
 from app.apps.models import MobileApp
 from app.apps.repository import AppRepository
-from app.destinations.domain import DeliveryResult, EmailMessage, WebhookMessage
+from app.auth.models import User
+from app.destinations.domain import DeliveryResult, DestinationType, EmailMessage, WebhookMessage
 from app.destinations.email import EmailClient, set_email_client
 from app.destinations.models import Delivery
 from app.destinations.repository import DeliveryRepository
 from app.destinations.schemas import TelegramUpdate
 from app.destinations.service import (
     connect_email,
+    connect_slack,
     connect_telegram_from_update,
     connect_webhook,
+    disconnect_destination,
     issue_telegram_connect_code,
     prepare_claimed_delivery,
+    queue_test_delivery,
     verify_destination_email,
 )
+from app.destinations.slack import SlackClient, set_slack_client
 from app.destinations.telegram import TelegramClient, set_telegram_client
 from app.destinations.webhook import WebhookClient, set_webhook_client
 from app.extensions import db, get_db_session
@@ -41,10 +49,236 @@ from app.reviews.polling import (
     record_attention_required,
     record_transient_poll_failure,
 )
-from app.tasks.delivery import deliver_external, deliver_telegram
+from app.tasks.delivery import deliver_external, deliver_slack, deliver_telegram
 from app.workspaces.models import Workspace
 
 Signup = Callable[..., TestResponse]
+
+
+def test_destination_templates_and_documented_webhooks_from_polled_snapshots(
+    app: Flask, client: FlaskClient, signup: Signup, monkeypatch: MonkeyPatch
+) -> None:
+    guide = (Path(__file__).parents[2] / "docs/WEBHOOKS.md").read_text()
+    examples: list[dict[str, Any]] = [
+        json.loads(value) for value in re.findall(r"```json\n(.*?)\n```", guide, re.S)
+    ]
+    assert len(examples) == 3
+    slack: list[dict[str, Any]] = []
+    emails: list[dict[str, Any]] = []
+    webhooks: list[dict[str, Any]] = []
+
+    def capture_slack(request: httpx.Request) -> httpx.Response:
+        slack.append(json.loads(request.content))
+        return httpx.Response(200, text="ok")
+
+    def capture_email(request: httpx.Request) -> httpx.Response:
+        emails.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "mail-123"})
+
+    class CaptureWebhook(WebhookClient):
+        def send(self, message: WebhookMessage) -> DeliveryResult:
+            webhooks.append(json.loads(message.body))
+            return DeliveryResult("accepted")
+
+    class ExampleReviewsClient:
+        def __init__(self, example: dict[str, Any]) -> None:
+            self.review = example["data"]["review"]
+
+        def list_reviews(
+            self,
+            access_token: str,
+            package_name: str,
+            *,
+            page_token: str | None = None,
+            max_results: int = 100,
+        ) -> ReviewsListResponse:
+            review = self.review
+            return ReviewsListResponse.model_validate(
+                {
+                    "reviews": [
+                        {
+                            "reviewId": review["external_id"],
+                            "authorName": review["author_name"],
+                            "comments": [
+                                {
+                                    "userComment": {
+                                        "text": review["title"] + "\t" + review["body"],
+                                        "starRating": review["rating"],
+                                        "reviewerLanguage": review["locale"],
+                                        "appVersionName": review["app_version_name"],
+                                        "appVersionCode": int(review["app_version_code"]),
+                                        "device": review["device"],
+                                        "lastModified": {
+                                            "seconds": str(
+                                                int(
+                                                    datetime.fromisoformat(
+                                                        review["provider_updated_at"]
+                                                    ).timestamp()
+                                                )
+                                            )
+                                        },
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                }
+            )
+
+    with app.app_context():
+        mobile_app = _connected_app(app, signup)
+        session = get_db_session()
+        user = session.scalar(db.select(User))
+        assert user is not None
+        user.email_verified_at = datetime.now(UTC)
+        session.commit()
+        cipher = credential_cipher_from_config(app.config)
+        secret = cast(str, app.config["SECRET_KEY"])
+        issue = connect_email(
+            session, mobile_app.workspace_id, "reviews@example.com", cipher, secret
+        )
+        verify_destination_email(session, mobile_app.workspace_id, issue.code, secret)
+        connect_webhook(session, mobile_app.workspace_id, "https://example.com/hook", cipher)
+        connect_slack(
+            session,
+            mobile_app.workspace_id,
+            {
+                "ok": True,
+                "scope": "incoming-webhook",
+                "team": {"id": "T123", "name": "Team"},
+                "incoming_webhook": {
+                    "channel": "#reviews",
+                    "channel_id": "C123",
+                    "url": "https://hooks.slack.com/services/T123/B123/secret",
+                },
+            },
+            cipher,
+        )
+        set_slack_client(
+            app, SlackClient(httpx.Client(transport=httpx.MockTransport(capture_slack)))
+        )
+        set_email_client(
+            app,
+            EmailClient(
+                "key",
+                "sender@example.com",
+                httpx.Client(transport=httpx.MockTransport(capture_email)),
+            ),
+        )
+        set_webhook_client(app, CaptureWebhook())
+        from app.tasks import delivery as delivery_tasks
+
+        # Queue both revisions before sending so mutable Review content cannot mask snapshot bugs.
+        for example in examples[:2]:
+            now = datetime.fromisoformat(example["created_at"])
+            mobile_app.next_poll_at = now
+            session.commit()
+            claim = AppRepository(session).claim_due(
+                now, limit=1, lease_duration=timedelta(minutes=15)
+            )[0]
+            result = poll_google_play_app(
+                session,
+                mobile_app.id,
+                claim.lease_token,
+                cipher,
+                ExampleReviewsClient(example),
+                StaticTokenRefresher(),
+                now=now,
+            )
+            assert result.created + result.updated == 1
+        now = datetime.fromisoformat(examples[2]["created_at"])
+        for destination_type in (
+            DestinationType.SLACK,
+            DestinationType.EMAIL,
+            DestinationType.WEBHOOK,
+        ):
+            queue_test_delivery(session, mobile_app.workspace_id, destination_type, now=now)
+        monkeypatch.setattr(delivery_tasks, "utc_now", lambda: now)
+        claims = DeliveryRepository(session).claim_due(
+            now, limit=20, lease_duration=timedelta(minutes=5)
+        )
+        assert len(claims) == 9
+        for claim in claims:
+            delivery_type = DeliveryRepository(session).get_type_for_delivery(claim.delivery_id)
+            task = deliver_slack if delivery_type == "slack" else deliver_external
+            assert cast(Any, task).run(str(claim.delivery_id), str(claim.lease_token)) == {
+                "status": "delivered"
+            }
+        assert len(slack) == len(emails) == len(webhooks) == 3
+        for index, heading in enumerate(
+            ("New Google Play review", "Edited Google Play review", "Test notification")
+        ):
+            assert heading in slack[index]["text"]
+            assert heading in emails[index]["subject"]
+            if index < 2:
+                body = examples[index]["data"]["review"]["body"]
+                assert body in emails[index]["text"] and body in emails[index]["html"]
+                assert body in slack[index]["text"]
+            expected = examples[index]
+            emitted = webhooks[index]
+            # Database UUIDs vary per run; every other field must match the documented example.
+            expected["id"] = emitted["id"]
+            if index < 2:
+                expected["data"]["app"]["id"] = str(mobile_app.id)
+            assert emitted == expected
+        history = DeliveryRepository(session).list_for_workspace(mobile_app.workspace_id)
+        assert sum(row.status == "delivered" and row.attempt_count == 1 for row in history) == 9
+        workspace_id = mobile_app.workspace_id
+
+    from app.destinations import service as destination_service
+
+    def dispatch_slack(*, args: tuple[str, str]) -> None:
+        cast(Any, deliver_slack).run(*args)
+
+    def dispatch_external(*, args: tuple[str, str]) -> None:
+        cast(Any, deliver_external).run(*args)
+
+    def dispatch_due() -> None:
+        cast(Any, delivery_tasks.schedule_due_deliveries).run()
+
+    monkeypatch.setattr(delivery_tasks.schedule_due_deliveries, "apply_async", dispatch_due)
+    monkeypatch.setattr(deliver_slack, "apply_async", dispatch_slack)
+    monkeypatch.setattr(deliver_external, "apply_async", dispatch_external)
+    monkeypatch.setattr(destination_service, "utc_now", lambda: now)
+    for destination_type in (
+        DestinationType.SLACK,
+        DestinationType.EMAIL,
+        DestinationType.WEBHOOK,
+    ):
+        response = client.post(f"/dashboard/destinations/{destination_type}/test")
+        assert response.status_code == 302
+        assert response.headers["Location"] == "/dashboard/destinations"
+    assert len(slack) == len(emails) == len(webhooks) == 4
+    assert "Test notification queued" in client.get("/dashboard/destinations").text
+    assert "Delivered" in client.get("/dashboard/deliveries").text
+
+    with app.app_context():
+        session = get_db_session()
+        for destination_type in (
+            DestinationType.SLACK,
+            DestinationType.EMAIL,
+            DestinationType.WEBHOOK,
+        ):
+            queue_test_delivery(session, workspace_id, destination_type, now=now)
+        claims = DeliveryRepository(session).claim_due(
+            now, limit=20, lease_duration=timedelta(minutes=5)
+        )
+        for destination_type in (
+            DestinationType.SLACK,
+            DestinationType.EMAIL,
+            DestinationType.WEBHOOK,
+        ):
+            assert disconnect_destination(session, workspace_id, destination_type)
+        for claim in claims:
+            task = (
+                deliver_slack
+                if DeliveryRepository(session).get_type_for_delivery(claim.delivery_id) == "slack"
+                else deliver_external
+            )
+            assert cast(Any, task).run(str(claim.delivery_id), str(claim.lease_token)) == {
+                "status": "stale"
+            }
+        assert len(slack) == len(emails) == len(webhooks) == 4
 
 
 class StaticTokenRefresher:

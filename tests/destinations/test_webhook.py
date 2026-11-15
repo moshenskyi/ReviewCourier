@@ -1,8 +1,11 @@
 import hashlib
 import hmac
 import ipaddress
+import re
 import socket
 import ssl
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
@@ -17,6 +20,74 @@ from app.destinations.errors import (
     PermanentDestinationError,
     TransientDestinationError,
 )
+
+
+def test_documented_receiver_verifies_raw_body_and_timestamp_window() -> None:
+    guide = (Path(__file__).parents[2] / "docs/WEBHOOKS.md").read_text()
+    snippet = re.search(r"```python\n(.*?)\n```", guide, re.S)
+    assert snippet is not None
+    namespace: dict[str, object] = {}
+    exec(compile(snippet[1], "docs/WEBHOOKS.md", "exec"), namespace)
+    verify = cast(Callable[[bytes, str, str, str, int], bool], namespace["verify_signature"])
+    body = b'{"event":"test.notification"}'
+    secret = "exact-utf8-secret"
+    timestamp = "1800000000"
+    signature = (
+        "sha256="
+        + hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    )
+    for now in (1_800_000_000, 1_800_000_300, 1_799_999_700):
+        assert verify(body, timestamp, signature, secret, now)
+    assert not verify(body, timestamp, signature, secret, 1_800_000_301)
+    assert not verify(body, timestamp, signature, secret, 1_799_999_699)
+    assert not verify(body + b" ", timestamp, signature, secret, 1_800_000_000)
+    assert not verify(body, timestamp, signature, "wrong-secret", 1_800_000_000)
+    for invalid in ("", "-1", "١٨٠٠٠٠٠٠٠٠", "9" * 100):
+        assert not verify(body, invalid, signature, secret, 1_800_000_000)
+    for invalid in ("", "sha256=nope", "🔒"):
+        assert not verify(body, timestamp, invalid, secret, 1_800_000_000)
+
+
+def test_webhook_retry_keeps_delivery_id_and_refreshes_signature(monkeypatch: MonkeyPatch) -> None:
+    requests: list[tuple[bytes, dict[str, str]]] = []
+
+    class FakeConnection:
+        def __init__(self, host: str, address: str) -> None:
+            pass
+
+        def request(
+            self, method: str, target: str, *, body: bytes, headers: dict[str, str]
+        ) -> None:
+            requests.append((body, headers))
+
+        def getresponse(self) -> "FakeResponse":
+            return FakeResponse(503 if len(requests) == 1 else 204)
+
+        def close(self) -> None:
+            pass
+
+    def lookup(*_args: object, **_kwargs: object) -> object:
+        return _dns(["93.184.216.34"])
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(webhook, "_PinnedHTTPSConnection", FakeConnection)
+    monkeypatch.setattr(webhook.time, "time", lambda: 1_800_000_000 + len(requests))
+    message = _message()
+    with pytest.raises(TransientDestinationError):
+        webhook.WebhookClient().send(message)
+    assert webhook.WebhookClient().send(message).provider_message_id == "accepted"
+    assert requests[0][0] == requests[1][0] == message.body
+    assert (
+        requests[0][1]["X-ReviewCourier-Delivery-Id"]
+        == requests[1][1]["X-ReviewCourier-Delivery-Id"]
+        == str(message.delivery_id)
+    )
+    assert (
+        requests[0][1]["X-ReviewCourier-Timestamp"] != requests[1][1]["X-ReviewCourier-Timestamp"]
+    )
+    assert (
+        requests[0][1]["X-ReviewCourier-Signature"] != requests[1][1]["X-ReviewCourier-Signature"]
+    )
 
 
 @pytest.mark.parametrize(

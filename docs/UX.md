@@ -175,6 +175,20 @@ Filtered
 
 Detail page may show sanitized payload/error metadata, never secrets.
 
+## Slack and email notifications
+
+Slack uses a review card with a rating-colored border, bold app/title, gold stars and a numeric
+rating. A new/edited/test label identifies the notification. Dates and optional version/language
+use smaller secondary context, while the review body preserves its paragraphs and line breaks.
+An escaped top-level fallback serves notifications and assistive clients. Long content shows a
+visible excerpt marker while the complete review stays stored. Native literal text elements
+prevent review content from adding mentions, rich formatting or links.
+
+Email uses a light, restrained, responsive review card with readable multiline content and the
+same metadata, plus a complete plain-text alternative. Subjects identify the app and new, edited
+or test notification. Both formats explicitly label edited reviews and their latest change date;
+tests identify themselves as sample reviews. Missing optional metadata is omitted.
+
 ## Review card
 
 Telegram's Milestone 6 presentation is one review-card image per individual-review or test

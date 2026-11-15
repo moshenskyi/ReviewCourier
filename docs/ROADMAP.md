@@ -150,8 +150,16 @@ Play polling remains a separate release check.
 
 ## Milestone 7 — Destination templates
 
-Added to the first-release scope on 2026-11-15. This is the next implementation slice after
-accepted Telegram Milestone 6, followed by final live Slack, email and webhook acceptance.
+Added to the first-release scope on 2026-11-15. This slice follows accepted Telegram Milestone 6,
+followed by final live Slack, email and webhook acceptance.
+
+Implemented and deployed to staging on 2026-11-15. All 203 automated tests, Ruff and strict
+Pyright pass. Production Chromium email previews pass at phone/desktop widths. Actual Slack cards
+and Gmail test/new/edited receipts were inspected with matching Delivered history rows. The user
+requested a more visual Slack presentation after the initial text layout, leading to native cards
+with a rating-colored border and clearer content hierarchy. Phone confirmation, live webhook
+acceptance and the remaining connection/polling checks are tracked in `PROGRESS.md`. The webhook
+receiver is not available yet. No new migration or configuration is required.
 
 ### Slack
 
