@@ -9,16 +9,23 @@ Last updated: **2026-11-15**
 ## Current status
 
 **Phase:** Implementation  
-**Current milestone:** Milestone 6 — Review-card rendering
+**Current milestone:** Milestone 6 — Review-card rendering (accepted 2026-11-15)
 
-**Code status:** Milestone 6 is implemented in the working tree. Telegram automatically attempts
+**Code status:** Milestone 6 is accepted on staging. Telegram automatically attempts
 caption-free, adaptive-height cards for existing and new destinations. Complete event-snapshot
 content, edited-review labels/dates, bounded text fallback and durable presentation outcomes are
-covered by tests. Live Telegram and phone-readability acceptance remains pending.
+covered by tests. User-supplied phone screenshots confirm receipt of the updated caption-free
+test card in the connected Nazarii chat, and the user confirms phone readability. The matching
+history row shows Delivered, Review card and one attempt at 16:26 UTC. Additional user-supplied
+Telegram screenshots show the new-review card, edited-review card and marked long-text excerpt.
+Read-only staging checks matched all three to Delivered rows with one attempt each at
+17:58 UTC, the expected card/card/text-fallback outcomes and `content_too_large` fallback reason.
+The full 6,526-character fallback review and its event snapshot remain stored.
 
 Milestone 5 and forgot-password implementation remain complete. Their live/staging checks are
-carried forward below. The local Compose database currently has migrations through
-`0009_password_reset`. Apply `0010_card_delivery_outcomes` before deploying the updated app.
+carried forward below. Staging is verified at `0010_card_delivery_outcomes`. The local Compose
+database was last verified through `0009_password_reset`; apply `0010_card_delivery_outcomes`
+there and in any other environment before running the updated app.
 
 Release scope focuses on validating and shipping the existing individual-review delivery path.
 Daily digest is deferred until after the first release.
@@ -57,13 +64,36 @@ Daily digest is deferred until after the first release.
 - [x] All 180 tests, Ruff format/lint, strict Pyright, CSS build and Compose validation pass.
   Built the production image and verified authenticated destination/history UI at desktop and
   mobile widths without page overflow.
+- [x] Inspected user-supplied Telegram phone screenshots showing the updated test card received
+  as one image with an empty caption and complete sample review/metadata in the expanded image.
+- [x] User confirmed that the received review card is readable on their phone.
+- [x] Matched the live Telegram card to the Nazarii delivery-history row showing Delivered,
+  Review card and one attempt at 16:26 UTC, completing the live test-notification check.
+- [x] Fixed misleading Waiting details on terminal Filtered rows. Email verification skipped
+  after confirmation now explains that reason, and rule-filtered messages say Skipped by
+  delivery rules. Regression coverage checks both filtered shapes and the queued Waiting label.
+  All 182 tests, the focused Ruff checks and strict Pyright pass. This history wording fix is
+  local and awaits deployment.
+- [x] Prepared `/tmp/reviewcourier-m6-live-check.py` for user-run staging acceptance. It queues
+  three Telegram-only Celery deliveries to Nazarii in Dev Notes Lab using two clearly labeled
+  synthetic review records. It exercises new/edited event snapshots and oversized-content text
+  fallback. A local isolated self-check passed with real production Chromium/Redis and simulated
+  Telegram responses, including destination scoping and rejection of a different public base URL.
+- [x] Accepted live new-review, edited-review and forced-text-fallback delivery for
+  `com.dnl.underthedeck` in the Nazarii chat. User screenshots confirm both caption-free cards,
+  the edited label/date and one marked text excerpt. Staging rows are Delivered with one attempt
+  each: new `e86e9d25-6628-478f-b020-afefcb5e52a7`, edited
+  `47776057-b65a-4089-bc46-9b768d14b2d6`, fallback
+  `34ea2db4-910e-492d-a03c-d02cc8e43c0f`. The fallback records `content_too_large` and retains
+  the complete 6,526-character review and event snapshot. Staging schema is at migration `0010`.
+- [x] Re-ran the focused rendering, Telegram and email/webhook regression checks after live
+  acceptance: all 70 tests pass. The earlier full 182-test, lint/type and production-runtime
+  results remain applicable to the unchanged product code.
 
 ### In progress
 
-- [ ] Complete live Telegram test/new-review/edited-review/forced-fallback acceptance in a
-  controlled chat, including phone readability and matching delivery-history outcomes.
-- [ ] Deploy the updated image and migrations to staging and complete live Slack, email and
-  webhook connect/verify/test/real-review/disconnect acceptance.
+- [ ] Complete live staging Slack, email and webhook connect/verify/test/real-review/disconnect
+  acceptance.
 - [ ] Complete forgot-password acceptance using a real staging Resend email link.
 
 ### Not started
@@ -77,18 +107,18 @@ Daily digest is deferred until after the first release.
 
 ## Next actions
 
-1. Pause old workers/pollers, apply `0010_card_delivery_outcomes`, and deploy the same image to
-   web, worker and poller roles. Staging must also have prior migrations through
-   `0009_password_reset`. Rollback removes only the new presentation/fallback metadata and
-   restores the prior runtime's stored opt-in values.
-2. Complete live Telegram test, new-review, edited-review and forced-text-fallback checks in a
-   controlled chat, compare delivery history and confirm phone readability. A controlled target
-   chat was requested during implementation.
+1. Deploy the local Filtered-history wording fix with the next image. Keep web, worker and
+   poller roles on the same version. Staging already has `0010_card_delivery_outcomes`; apply it
+   to the local Compose database and any remaining deployment environments before using the
+   updated app. Rollback removes only the new presentation/fallback metadata and restores the
+   prior runtime's stored opt-in values.
+2. Complete the first full live Google Play acceptance path. The accepted Milestone 6 batch
+   used synthetic review records and does not close the separate live provider-polling check.
 3. Complete carried-forward Milestone 5 staging Slack/email/webhook acceptance and real Resend
    password-reset email-link acceptance. Follow `docs/RAILWAY.md` for deployment and the daily
    poller cron `0 17 * * *` UTC.
-4. Complete the first full live Google Play acceptance path and resolve release-blocking issues
-   in the existing features. Resume Milestone 7 — Daily digest after the first release.
+4. Resolve release-blocking issues in the existing features. Resume Milestone 7 — Daily digest
+   after the first release.
 5. Complete planned show/hide password controls and Milestone 9 DDoS protection before public launch.
 
 ## Known assumptions / unresolved decisions
@@ -189,6 +219,14 @@ Daily digest is deferred until after the first release.
 - Images are 1200px wide and at most 2400px tall. Longer content uses one marked text excerpt
   within 4096 UTF-16 code units. Complete review/event snapshots remain stored. Image-only messages
   reduce searchability and screen-reader access, as documented in `docs/UX.md`.
+- Full review text is stored in PostgreSQL, but the dashboard currently provides delivery history
+  without a full-review detail page. The excerpt footer's storage statement is accurate, while
+  user-facing access to that retained content remains a follow-up outside Milestone 6.
+- For the one-off Railway acceptance script, use `rtk proxy npx --yes @railway/cli@latest ssh`
+  so redirected stdin reaches Python. Use the linked staging project or its UUID, select
+  `--service ReviewCourier`, and pass `--package com.dnl.underthedeck` after `python -` when the
+  workspace has multiple apps. The non-proxy `rtk npx` command silently dropped stdin in the
+  verified runtime. Each successful script run creates a fresh three-notification batch.
 - Text fallback reasons are an allowlist of renderer busy/unavailable, rendering failure, content
   too large, invalid image and explicit image rejection. The selected fallback persists before
   sending so a retry cannot repeatedly upload an already rejected image. Uncertain network or
@@ -202,9 +240,8 @@ Daily digest is deferred until after the first release.
 
 ## Blockers
 
-Staging/live provider acceptance, including Milestone 6 phone readability and real password-reset
-email links, is pending.
-It requires the configured provider credentials
-and a controlled webhook receiver. Validation used controlled provider boundaries, PostgreSQL
-17, Chromium and the production image. Hosted GitHub Actions and real-domain TLS issuance
-remain deployment checks.
+Milestone 6 acceptance is complete. Remaining release checks are live Google Play polling,
+Milestone 5 Slack/email/webhook acceptance and real password-reset email links. They require
+configured provider credentials and a controlled webhook receiver. Existing validation used
+controlled provider boundaries, PostgreSQL 17, Chromium and the production image. Hosted GitHub
+Actions and real-domain TLS issuance remain deployment checks.
