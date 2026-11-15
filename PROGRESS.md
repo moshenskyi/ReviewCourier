@@ -11,6 +11,8 @@ Last updated: **2026-11-15**
 **Phase:** Implementation  
 **Current milestone:** Milestone 6 — Review-card rendering (accepted 2026-11-15)
 
+**Next milestone:** Milestone 7 — Destination templates (planned for the current release)
+
 **Code status:** Milestone 6 is accepted on staging. Telegram automatically attempts
 caption-free, adaptive-height cards for existing and new destinations. Complete event-snapshot
 content, edited-review labels/dates, bounded text fallback and durable presentation outcomes are
@@ -27,8 +29,10 @@ carried forward below. Staging is verified at `0010_card_delivery_outcomes`. The
 database was last verified through `0009_password_reset`; apply `0010_card_delivery_outcomes`
 there and in any other environment before running the updated app.
 
-Release scope focuses on validating and shipping the existing individual-review delivery path.
-Daily digest is deferred until after the first release.
+Release scope includes Slack and email notification templates and a documented webhook payload,
+followed by live validation of the individual-review delivery path. Milestone 7 — Destination
+templates is planned in `docs/ROADMAP.md` as the next implementation slice after accepted
+Milestone 6. Daily digest is deferred until after the first release.
 
 ### Completed
 
@@ -98,6 +102,9 @@ Daily digest is deferred until after the first release.
 
 ### Not started
 
+- [ ] Current-release Slack structured notification template with a plain-text fallback.
+- [ ] Current-release responsive HTML review email with an equivalent plain-text alternative.
+- [ ] Current-release webhook payload examples and receiver guidance, verified against emitted JSON.
 - [ ] Show/hide password on login and registration, as planned in `docs/ROADMAP.md`.
 - [ ] Daily digest — deferred until after the first release.
 - [ ] Billing.
@@ -112,14 +119,18 @@ Daily digest is deferred until after the first release.
    to the local Compose database and any remaining deployment environments before using the
    updated app. Rollback removes only the new presentation/fallback metadata and restores the
    prior runtime's stored opt-in values.
-2. Complete the first full live Google Play acceptance path. The accepted Milestone 6 batch
+2. Implement Milestone 7 — Destination templates in `docs/ROADMAP.md`. Start with
+   Slack structured messages, then HTML/plain-text email, followed by verified webhook examples
+   and receiver guidance. Cover test, new-review and edited-review notifications with focused tests.
+3. Complete the first full live Google Play acceptance path. The accepted Milestone 6 batch
    used synthetic review records and does not close the separate live provider-polling check.
-3. Complete carried-forward Milestone 5 staging Slack/email/webhook acceptance and real Resend
-   password-reset email-link acceptance. Follow `docs/RAILWAY.md` for deployment and the daily
+4. Complete carried-forward Milestone 5 staging Slack/email/webhook acceptance with the new
+   templates and documented webhook format, plus real Resend password-reset email-link
+   acceptance. Follow `docs/RAILWAY.md` for deployment and the daily
    poller cron `0 17 * * *` UTC.
-4. Resolve release-blocking issues in the existing features. Resume Milestone 7 — Daily digest
-   after the first release.
-5. Complete planned show/hide password controls and Milestone 9 DDoS protection before public launch.
+5. Resolve release-blocking issues in the existing features. Resume daily digest work after the
+   first release.
+6. Complete planned show/hide password controls and Milestone 9 DDoS protection before public launch.
 
 ## Known assumptions / unresolved decisions
 
@@ -196,6 +207,10 @@ Daily digest is deferred until after the first release.
 - Slack uses one channel-bound incoming webhook per workspace and requests only the
   `incoming-webhook` scope. Reconnecting replaces that workspace's Slack channel because the
   current schema intentionally permits one destination of each type per workspace.
+- The current release now includes structured Slack notification templates, responsive HTML
+  review emails with plain-text alternatives, and verified documentation/examples of the
+  existing signed webhook JSON format. Milestone 7 is planned after accepted Milestone 6
+  and before final live acceptance for those destinations.
 - Slack incoming webhooks do not provide a message ID or caller idempotency key. Successful sends
   store `accepted`; a worker crash after Slack accepts a message but before the database commit can
   duplicate it, with the durable lease limiting the failure window.
@@ -240,8 +255,9 @@ Daily digest is deferred until after the first release.
 
 ## Blockers
 
-Milestone 6 acceptance is complete. Remaining release checks are live Google Play polling,
-Milestone 5 Slack/email/webhook acceptance and real password-reset email links. They require
+Milestone 6 acceptance is complete. Milestone 7 — Destination templates is planned and awaits
+implementation. Remaining release checks are live Google Play
+polling, Milestone 5 Slack/email/webhook acceptance and real password-reset email links. They require
 configured provider credentials and a controlled webhook receiver. Existing validation used
 controlled provider boundaries, PostgreSQL 17, Chromium and the production image. Hosted GitHub
 Actions and real-domain TLS issuance remain deployment checks.
