@@ -20,7 +20,11 @@
                 <td class="p-4 {{ 'text-emerald-300' if delivery.status == 'delivered' else ('text-amber-300' if delivery.status in ('queued', 'sending', 'retrying') else ('text-slate-500' if delivery.status == 'filtered' else 'text-rose-300')) }}">{{ delivery.status.replace('_', ' ')|title }}</td>
                 <td class="p-4 text-slate-400">
                   {% if delivery.presentation %}<p>{{ 'Review card' if delivery.presentation == 'card' else 'Text fallback' }}{% if delivery.fallback_reason %} · {{ delivery.fallback_reason.replace('_', ' ')|capitalize }}{% endif %}</p>{% endif %}
-                  {{ delivery.error_message or ((delivery.attempt_count|string) ~ ' attempt(s)' if delivery.attempt_count else 'Waiting') }}
+                  {% if delivery.status == 'filtered' %}
+                    {{ 'Verification message skipped after email confirmation.' if delivery.email_verification_id else 'Skipped by delivery rules.' }}
+                  {% else %}
+                    {{ delivery.error_message or ((delivery.attempt_count|string) ~ ' attempt(s)' if delivery.attempt_count else 'Waiting') }}
+                  {% endif %}
                 </td>
               </tr>
             {% endfor %}

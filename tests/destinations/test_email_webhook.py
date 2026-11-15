@@ -108,6 +108,41 @@ def test_email_stays_pending_after_verification_delivery(app: Flask, signup: Sig
             )
 
 
+@pytest.mark.parametrize("email_verification", [True, False])
+def test_history_explains_filtered_messages_without_waiting(
+    app: Flask, client: FlaskClient, signup: Signup, email_verification: bool
+) -> None:
+    with app.app_context():
+        workspace = _workspace(signup)
+        code = _email(app, workspace)
+        workspace_id = workspace.id
+
+    assert "Waiting" in client.get("/dashboard/deliveries").text
+
+    with app.app_context():
+        verify_destination_email(
+            get_db_session(), workspace_id, code, cast(str, app.config["SECRET_KEY"])
+        )
+        delivery = db.session.scalar(db.select(Delivery))
+        assert delivery is not None
+        assert delivery.status == "filtered"
+        assert delivery.attempt_count == 0
+        if not email_verification:
+            delivery.email_verification_id = None
+            db.session.commit()
+
+    history = client.get("/dashboard/deliveries")
+    assert history.status_code == 200
+    assert "Filtered" in history.text
+    expected = (
+        "Verification message skipped after email confirmation."
+        if email_verification
+        else "Skipped by delivery rules."
+    )
+    assert expected in history.text
+    assert "Waiting" not in history.text
+
+
 @pytest.mark.parametrize("expired", [False, True])
 def test_email_verification_expiry_and_attempt_limit(
     app: Flask, signup: Signup, expired: bool
