@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import httpx
+import pytest
 from flask import Flask, Response
 from flask.testing import FlaskClient
 from pytest import MonkeyPatch
@@ -11,22 +12,135 @@ from werkzeug.test import TestResponse
 
 from app.auth.models import User
 from app.destinations.domain import DeliveryStatus, DestinationType
+from app.destinations.errors import PermanentDestinationError
 from app.destinations.models import Delivery, Destination
 from app.destinations.repository import DeliveryRepository
 from app.destinations.service import (
     connect_slack,
     decrypt_slack_config,
     disconnect_destination,
+    prepare_claimed_slack_delivery,
     queue_test_delivery,
 )
 from app.destinations.slack import SlackClient, set_slack_client
 from app.destinations.slack_oauth import AuthlibSlackOAuthGateway, set_slack_oauth
+from app.destinations.templates import build_slack_message
 from app.extensions import db, get_db_session
 from app.providers.service import credential_cipher_from_config
 from app.tasks.delivery import deliver_slack
 from app.workspaces.models import Workspace
 
 Signup = Callable[..., TestResponse]
+
+
+def test_slack_retry_preserves_template_and_suppresses_early_retry(
+    app: Flask, signup: Signup, monkeypatch: MonkeyPatch
+) -> None:
+    requests: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request.content)
+        return (
+            httpx.Response(429, headers={"Retry-After": "60"})
+            if len(requests) == 1
+            else httpx.Response(200, text="ok")
+        )
+
+    class RetriedError(Exception):
+        pass
+
+    def retry(*, exc: Exception, countdown: float) -> None:
+        assert countdown >= 60
+        raise RetriedError
+
+    with app.app_context():
+        workspace = _verified_workspace(signup)
+        session = get_db_session()
+        connect_slack(session, workspace.id, _grant(), credential_cipher_from_config(app.config))
+        queue_test_delivery(session, workspace.id, DestinationType.SLACK)
+        claim = DeliveryRepository(session).claim_due(
+            datetime.now(UTC), limit=1, lease_duration=timedelta(minutes=5)
+        )[0]
+        set_slack_client(app, SlackClient(httpx.Client(transport=httpx.MockTransport(handler))))
+        monkeypatch.setattr(deliver_slack, "retry", retry)
+        with pytest.raises(RetriedError):
+            cast(Any, deliver_slack).run(str(claim.delivery_id), str(claim.lease_token))
+        assert cast(Any, deliver_slack).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "stale"
+        }
+        delivery = session.get(Delivery, claim.delivery_id)
+        assert (
+            delivery is not None and delivery.status == "retrying" and delivery.attempt_count == 1
+        )
+        from app.tasks import delivery as delivery_tasks
+
+        monkeypatch.setattr(
+            delivery_tasks, "utc_now", lambda: delivery.available_at.replace(tzinfo=UTC)
+        )
+        assert cast(Any, deliver_slack).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "delivered"
+        }
+        assert len(requests) == 2 and requests[0] == requests[1]
+        assert delivery.status == "delivered" and delivery.attempt_count == 2
+
+
+def test_slack_in_flight_duplicate_and_lease_recovery(app: Flask, signup: Signup) -> None:
+    with app.app_context():
+        workspace = _verified_workspace(signup)
+        session = get_db_session()
+        cipher = credential_cipher_from_config(app.config)
+        connect_slack(session, workspace.id, _grant(), cipher)
+        queue_test_delivery(session, workspace.id, DestinationType.SLACK)
+        now = datetime.now(UTC)
+        claim = DeliveryRepository(session).claim_due(
+            now, limit=1, lease_duration=timedelta(minutes=5)
+        )[0]
+        first = prepare_claimed_slack_delivery(
+            session, claim.delivery_id, claim.lease_token, cipher, now=now
+        )
+        assert first is not None
+        assert (
+            prepare_claimed_slack_delivery(
+                session, claim.delivery_id, claim.lease_token, cipher, now=now
+            )
+            is None
+        )
+        later = now + timedelta(minutes=6)
+        assert (
+            prepare_claimed_slack_delivery(
+                session, claim.delivery_id, claim.lease_token, cipher, now=later
+            )
+            is None
+        )
+        recovered = DeliveryRepository(session).claim_due(
+            later, limit=1, lease_duration=timedelta(minutes=5)
+        )[0]
+        assert recovered.lease_token != claim.lease_token
+        assert (
+            prepare_claimed_slack_delivery(
+                session, recovered.delivery_id, recovered.lease_token, cipher, now=later
+            )
+            == first
+        )
+
+
+def test_slack_persisted_attempt_limit(app: Flask, signup: Signup) -> None:
+    with app.app_context():
+        workspace = _verified_workspace(signup)
+        session = get_db_session()
+        cipher = credential_cipher_from_config(app.config)
+        connect_slack(session, workspace.id, _grant(), cipher)
+        delivery = queue_test_delivery(session, workspace.id, DestinationType.SLACK)
+        delivery.attempt_count = 4
+        session.commit()
+        now = datetime.now(UTC)
+        claim = DeliveryRepository(session).claim_due(
+            now, limit=1, lease_duration=timedelta(minutes=5)
+        )[0]
+        with pytest.raises(PermanentDestinationError, match="attempt limit"):
+            prepare_claimed_slack_delivery(
+                session, claim.delivery_id, claim.lease_token, cipher, now=now
+            )
 
 
 def _verified_workspace(signup: Signup) -> Workspace:
@@ -99,6 +213,10 @@ def test_slack_delivery_task_sends_test_and_completes_claim(app: Flask, signup: 
         assert delivery.status == DeliveryStatus.DELIVERED.value
         assert delivery.provider_message_id == "accepted"
         assert "Test notification from ReviewCourier" in cast(str, captured["text"])
+        assert captured["blocks"]
+        assert cast(Any, deliver_slack).run(str(claim.delivery_id), str(claim.lease_token)) == {
+            "status": "stale"
+        }
 
 
 def test_scheduler_dispatches_slack_task(
@@ -140,7 +258,7 @@ def test_scheduler_dispatches_slack_task(
     assert len(dispatched) == 1
 
 
-def test_slack_client_escapes_control_characters() -> None:
+def test_slack_client_sends_blocks_and_disables_automatic_parsing() -> None:
     captured: dict[str, object] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -148,11 +266,17 @@ def test_slack_client_escapes_control_characters() -> None:
         return httpx.Response(200, text="ok")
 
     slack = SlackClient(httpx.Client(transport=httpx.MockTransport(handler)))
-    slack.send_message(
-        "https://hooks.slack.com/services/T123/B123/secret", "<@U123> & <https://evil.test>"
-    )
+    message = build_slack_message("https://hooks.slack.com/services/T123/B123/secret", None)
+    slack.send(message)
 
-    assert captured["text"] == "&lt;@U123&gt; &amp; &lt;https://evil.test&gt;"
+    assert captured["text"] == message.text
+    assert captured["blocks"] == message.blocks
+    assert captured["attachments"] == message.attachments
+    assert captured["mrkdwn"] is False
+    assert captured["parse"] == "none"
+    assert "link_names" not in captured
+    assert captured["unfurl_links"] is False
+    assert captured["unfurl_media"] is False
 
 
 class FakeSlackOAuth:

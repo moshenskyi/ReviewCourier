@@ -54,6 +54,8 @@ class TelegramMessage:
 class SlackMessage:
     webhook_url: str
     text: str
+    blocks: list[dict[str, object]]
+    attachments: list[dict[str, object]]
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -62,6 +64,7 @@ class EmailMessage:
     subject: str
     text: str
     idempotency_key: str
+    html: str | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
