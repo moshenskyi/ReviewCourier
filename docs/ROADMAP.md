@@ -103,8 +103,10 @@ This milestone must complete the first end-to-end customer value path.
 ### Agreed delivery behavior
 
 Implemented with migration `0010_card_delivery_outcomes`. Automated tests and production-runtime
-checks cover the behavior below. Live Telegram delivery and phone-readability acceptance remain
-pending.
+checks cover the behavior below. Accepted on staging on 2026-11-15 after live Telegram test,
+new-review, edited-review and forced-text-fallback checks, user-confirmed phone readability and
+matching Delivered history records. The live review batch used synthetic fixtures; live Google
+Play polling remains a separate release check.
 
 - Telegram automatically attempts a card for each individual-review and test notification.
   Card delivery is the standard presentation and has no customer-controlled enable/disable toggle.
