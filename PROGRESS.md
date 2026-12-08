@@ -97,6 +97,9 @@ Daily digest stays deferred until after the first release.
 
 ### Not started
 
+- [ ] Direct Google Play MCP — four tools with optional rating filtering and no stored-review
+  dependency; planned separately in [MCP-001](docs/tickets/google-play-mcp.md) and
+  `docs/ROADMAP.md`. GitHub issue publication is pending repository/network access.
 - [ ] Show/hide password on login and registration, as planned in `docs/ROADMAP.md`.
 - [ ] Daily digest — deferred until after the first release.
 - [ ] Billing.
@@ -105,6 +108,10 @@ Daily digest stays deferred until after the first release.
 - [ ] User-editable rating/edit delivery rules when the delivery-settings UI is scheduled.
 
 ## Next actions
+
+Planning follow-up: publish [MCP-001](docs/tickets/google-play-mcp.md) to GitHub when repository/
+network access is available. Before implementing that separate slice, verify current Google API
+contracts and settle the MCP transport/authentication and execution flow documented in the ticket.
 
 1. Obtain phone readability feedback for the styled Slack card and email. The latest Slack
    test/new/edited cards were sent at 19:22 UTC and verified on desktop. The user found the earlier
