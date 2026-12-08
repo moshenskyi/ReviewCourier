@@ -327,3 +327,11 @@ ReviewCardData
 ```
 
 Generated card is optional presentation. Text delivery must still work if renderer fails.
+
+## Direct Google Play MCP
+
+The separate [Google Play MCP slice](GOOGLE_PLAY_MCP.md) runs as a local, trusted-operator stdio
+CLI role from this monolith. It reuses encrypted workspace credentials, fetches reviews directly
+from Google without touching stored review/event/delivery tables, and returns transient results.
+External operations execute in the CLI process, never Flask requests. There is no hosted MCP
+endpoint. Public replies require exact target/text confirmation on the local controlling terminal.

@@ -242,7 +242,9 @@ Complete before public launch.
 
 ### Google Play MCP
 
-Planned on 2026-12-08 as a separate slice; the current release milestone remains unchanged.
+Implemented on 2026-12-08 as a local trusted-operator stdio slice; the current release milestone
+remains unchanged. Live Google/client acceptance and exact quota/history guidance verification
+remain pending. Setup and execution decision: [Google Play MCP](GOOGLE_PLAY_MCP.md).
 Implementation ticket: [MCP-001 — Direct Google Play review tools](tickets/google-play-mcp.md).
 
 - Fetch review content directly from Google Play API without relying on or populating our
