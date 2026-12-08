@@ -4,7 +4,7 @@
 > Update it at the end of every substantial implementation session.
 > Completed prior milestones and dated session logs live in `WORK_HISTORY.md`.
 
-Last updated: **2026-11-15**
+Last updated: **2026-12-08**
 
 ## Current status
 
@@ -38,6 +38,11 @@ Apply the existing `0010` migration wherever still missing before deploying the 
 Daily digest stays deferred until after the first release.
 
 ### Completed
+
+- [x] Updated the CI/development `filelock` lock pin from 4.2.1 to 4.3.0, the fixed
+  version listed for all 30 advisories in the failing PR audit. Local metadata confirms the
+  CacheControl file-cache requirement permits 4.3.0. Online audit/install verification remains
+  blocked by PyPI DNS resolution; rerun the PR quality job to confirm the audit passes.
 
 - [x] Added native Slack review cards with a rating-colored border, bold app/title, gold stars
   plus a numeric rating, secondary UTC date/version/language metadata and new/edited/test labels.
