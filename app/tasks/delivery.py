@@ -180,7 +180,7 @@ def deliver_slack(task: Task, delivery_id_value: str, lease_token_value: str) ->
         )
         if message is None:
             return {"status": "stale"}
-        result = get_slack_client(current_app).send_message(message.webhook_url, message.text)
+        result = get_slack_client(current_app).send(message)
     except CredentialEncryptionError:
         error = PermanentDestinationError(
             "Stored Slack configuration could not be read.",

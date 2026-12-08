@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ review.heading }} · {{ review.app_name }}</title>
+  </head>
+  <body style="margin:0;padding:0;background:#f1f5f9;color:#0f172a;font-family:Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%">
+    <table role="presentation" style="width:100%;border-collapse:collapse;background:#f1f5f9">
+      <tr>
+        <td align="center" style="padding:24px 12px">
+          <table role="presentation" style="width:100%;max-width:600px;table-layout:fixed;border-collapse:separate;border-spacing:0;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px">
+            <tr>
+              <td style="padding:24px;word-wrap:break-word;overflow-wrap:anywhere">
+                <p style="margin:0 0 12px;font-size:14px;line-height:1.5;color:#475569">{{ review.heading }}</p>
+                <h1 dir="auto" style="margin:0 0 20px;font-size:26px;line-height:1.25">{{ review.app_name }}</h1>
+                <p style="margin:0 0 8px;font-size:20px;line-height:1.5;color:#92400e" aria-label="{{ review.rating }} out of 5 stars">{{ '★' * review.rating }}{{ '☆' * (5 - review.rating) }}</p>
+                <p dir="auto" style="margin:0 0 8px;font-size:15px;line-height:1.5">{{ review.author }}</p>
+                <p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:#475569">{{ review.date }}</p>
+                {% if review.title %}<h2 dir="auto" style="margin:0 0 12px;font-size:20px;line-height:1.4;white-space:pre-wrap">{{ review.title }}</h2>{% endif %}
+                <p dir="auto" style="margin:0 0 24px;font-size:16px;line-height:1.65;white-space:pre-wrap">{{ review.body }}</p>
+                {% if review.version %}<p dir="auto" style="margin:0 0 6px;font-size:14px;line-height:1.5;color:#475569">Version {{ review.version }}</p>{% endif %}
+                {% if review.language %}<p dir="auto" style="margin:0 0 6px;font-size:14px;line-height:1.5;color:#475569">Language {{ review.language }}</p>{% endif %}
+                {% if review.footer %}<p style="margin:20px 0 0;font-size:14px;line-height:1.5;color:#475569">{{ review.footer }}</p>{% endif %}
+                <p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #e2e8f0;font-size:14px;line-height:1.5;color:#475569">ReviewCourier</p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

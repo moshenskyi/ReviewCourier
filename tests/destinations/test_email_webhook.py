@@ -93,6 +93,7 @@ def test_email_stays_pending_after_verification_delivery(app: Flask, signup: Sig
         assert isinstance(message, EmailMessage)
         assert message.email == "reviews@example.com" and code in message.text
         assert message.idempotency_key == f"delivery-{delivery_id}"
+        assert message.html is None
         assert record_delivery_success(
             get_db_session(), delivery_id, token, "email-123", now=datetime.now(UTC)
         )
@@ -243,7 +244,8 @@ def test_email_task_uses_provider_idempotency_and_ignores_stale_claim(
         payload = cast(dict[str, object], json.loads(sent[0].content))
         assert payload["to"] == ["reviews@example.com"]
         assert "Test notification" in cast(str, payload["text"])
-        assert "html" not in payload
+        assert "Test notification" in cast(str, payload["html"])
+        assert payload["subject"] == "ReviewCourier · Example App · Test notification"
         delivery = db.session.get(Delivery, delivery_id)
         assert delivery is not None and delivery.provider_message_id == "mail-123"
 

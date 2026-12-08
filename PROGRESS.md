@@ -4,91 +4,90 @@
 > Update it at the end of every substantial implementation session.
 > Completed prior milestones and dated session logs live in `WORK_HISTORY.md`.
 
-Last updated: **2026-11-15**
+Last updated: **2026-12-08**
 
 ## Current status
 
 **Phase:** Implementation  
-**Current milestone:** Milestone 6 — Review-card rendering (accepted 2026-11-15)
+**Current milestone:** Milestone 7 — Destination templates (staging acceptance in progress)
 
-**Code status:** Milestone 6 is accepted on staging. Telegram automatically attempts
-caption-free, adaptive-height cards for existing and new destinations. Complete event-snapshot
-content, edited-review labels/dates, bounded text fallback and durable presentation outcomes are
-covered by tests. User-supplied phone screenshots confirm receipt of the updated caption-free
-test card in the connected Nazarii chat, and the user confirms phone readability. The matching
-history row shows Delivered, Review card and one attempt at 16:26 UTC. Additional user-supplied
-Telegram screenshots show the new-review card, edited-review card and marked long-text excerpt.
-Read-only staging checks matched all three to Delivered rows with one attempt each at
-17:58 UTC, the expected card/card/text-fallback outcomes and `content_too_large` fallback reason.
-The full 6,526-character fallback review and its event snapshot remain stored.
+**Next milestone:** Milestone 8 — Billing (after release acceptance)
 
-Milestone 5 and forgot-password implementation remain complete. Their live/staging checks are
-carried forward below. Staging is verified at `0010_card_delivery_outcomes`. The local Compose
-database was last verified through `0009_password_reset`; apply `0010_card_delivery_outcomes`
-there and in any other environment before running the updated app.
+**Code status:** Milestone 7 implementation includes native Slack review cards with a rating-colored
+border, bold app/title, gold stars and compact metadata, plus an escaped fallback. Email sends a responsive HTML review template plus
+an equivalent full plain-text alternative through Resend. New/edited notifications use stored
+event snapshots; dashboard tests are clearly labelled samples. The unchanged signed webhook
+format has complete examples and tested receiver guidance in `docs/WEBHOOKS.md`.
 
-Release scope focuses on validating and shipping the existing individual-review delivery path.
-Daily digest is deferred until after the first release.
+All **203 tests**, Ruff format/lint and strict Pyright pass. Production Chromium rendered test and
+edited emails at 375px and 1280px; visual inspection and long-word/multilingual/malicious-content
+checks found no horizontal overflow or active scripts. Provider API contracts were verified using
+current official Slack and Resend documentation through Context7. No new dependency, migration or
+configuration is required. Slack and email test/new/edited messages have been sent to the user's
+confirmed staging targets through bounded temporary Celery workers. Actual Slack and Gmail desktop
+views and matching Delivered history rows were inspected. The initial Slack rendering collapsed
+line breaks, which was corrected and rechecked live. The user then requested a more visual Slack
+layout. The styled cards are deployed and were visually verified in Slack with matching Delivered rows.
+Gmail received all three emails, placing the new-review formatting-safety sample in Spam.
+Webhook live acceptance remains pending because the user has no receiver yet.
+
+Milestone 6 remains accepted on staging; its completed checklist is archived in `WORK_HISTORY.md`.
+Milestone 5 and forgot-password live checks carry forward below. Staging was last verified at
+`0010_card_delivery_outcomes`; the local Compose database was last verified through `0009`.
+Apply the existing `0010` migration wherever still missing before deploying the current runtime.
+Daily digest stays deferred until after the first release.
 
 ### Completed
 
-- [x] Made Telegram cards automatic for connect confirmations, dashboard tests and individual new/
-  edited reviews, including existing destinations whose legacy card setting is false. Removed
-  the settings route/control and retained the old column/value for rollback compatibility.
-- [x] Preserved complete title/body and available metadata in escaped, bounded card DTOs built
-  from event snapshots. Edited cards show “Edited review” with the snapshot's latest provider
-  change date, falling back to the event observation date, displayed in UTC.
-- [x] Replaced fixed-height clipping with a consistent 1200px width, readable typography and
-  adaptive height capped at 2400px. Preserved multiline content, long-word wrapping, CJK,
-  right-to-left text and emoji. Browser JavaScript/service workers and outbound requests are
-  disabled. PNGs remain transient worker memory.
-- [x] Added bounded PNG structure/CRC/dimension/decompression validation. Renderer capacity,
-  Redis/browser failures, invalid images, oversized content and explicit Telegram image-format/
-  size rejection produce one plain-text fallback with an allowlisted reason. Oversized text
-  carries a visible excerpt marker within 4096 UTF-16 code units, preserving stored content.
-- [x] Persisted card/text-fallback decisions before sending. Text fallback survives task retry
-  and lease recovery, with delivered status and sanitized reasons shown in workspace history.
-  Telegram rate/access/network failures retain bounded retry/needs-attention behavior.
-- [x] Serialized Telegram task preparation and checked active state, retry availability, lease
-  expiry and persisted attempt limits. Duplicate in-flight tasks and disconnected/stale claims
-  are suppressed. Telegram tasks have 40s soft/45s hard deadlines below the minimum 60s render
-  lease. Reused the attempt guard for the existing email/webhook preparation path.
-- [x] Verified production Chromium multilingual/full-text rendering, dimensions, injection escaping,
-  overflow fallback and real Redis concurrency exclusion. PostgreSQL 17 verified reversible
-  `0010_card_delivery_outcomes`, model agreement, preserved users/destinations/delivery status/
-  legacy preferences on rollback, and competing-session duplicate suppression.
-- [x] Covered polling-to-card new/edited snapshots, one-message fallback, explicit image rejection,
-  retry persistence, duplicate suppression and worker loss after Telegram acceptance. The latter
-  confirms the remaining at-least-once duplicate window described below.
+- [x] Updated the CI/development `filelock` lock pin from 4.2.1 to 4.3.0, the fixed
+  version listed for all 30 advisories in the failing PR audit. Local metadata confirms the
+  CacheControl file-cache requirement permits 4.3.0. Online audit/install verification remains
+  blocked by PyPI DNS resolution; rerun the PR quality job to confirm the audit passes.
 
-- [x] All 180 tests, Ruff format/lint, strict Pyright, CSS build and Compose validation pass.
-  Built the production image and verified authenticated destination/history UI at desktop and
-  mobile widths without page overflow.
-- [x] Inspected user-supplied Telegram phone screenshots showing the updated test card received
-  as one image with an empty caption and complete sample review/metadata in the expanded image.
-- [x] User confirmed that the received review card is readable on their phone.
-- [x] Matched the live Telegram card to the Nazarii delivery-history row showing Delivered,
-  Review card and one attempt at 16:26 UTC, completing the live test-notification check.
-- [x] Fixed misleading Waiting details on terminal Filtered rows. Email verification skipped
-  after confirmation now explains that reason, and rule-filtered messages say Skipped by
-  delivery rules. Regression coverage checks both filtered shapes and the queued Waiting label.
-  All 182 tests, the focused Ruff checks and strict Pyright pass. This history wording fix is
-  local and awaits deployment.
-- [x] Prepared `/tmp/reviewcourier-m6-live-check.py` for user-run staging acceptance. It queues
-  three Telegram-only Celery deliveries to Nazarii in Dev Notes Lab using two clearly labeled
-  synthetic review records. It exercises new/edited event snapshots and oversized-content text
-  fallback. A local isolated self-check passed with real production Chromium/Redis and simulated
-  Telegram responses, including destination scoping and rejection of a different public base URL.
-- [x] Accepted live new-review, edited-review and forced-text-fallback delivery for
-  `com.dnl.underthedeck` in the Nazarii chat. User screenshots confirm both caption-free cards,
-  the edited label/date and one marked text excerpt. Staging rows are Delivered with one attempt
-  each: new `e86e9d25-6628-478f-b020-afefcb5e52a7`, edited
-  `47776057-b65a-4089-bc46-9b768d14b2d6`, fallback
-  `34ea2db4-910e-492d-a03c-d02cc8e43c0f`. The fallback records `content_too_large` and retains
-  the complete 6,526-character review and event snapshot. Staging schema is at migration `0010`.
-- [x] Re-ran the focused rendering, Telegram and email/webhook regression checks after live
-  acceptance: all 70 tests pass. The earlier full 182-test, lint/type and production-runtime
-  results remain applicable to the unchanged product code.
+- [x] Added native Slack review cards with a rating-colored border, bold app/title, gold stars
+  plus a numeric rating, secondary UTC date/version/language metadata and new/edited/test labels.
+  Literal content stays within 3000 UTF-16 units, context within 2000 and fallback within 4000.
+  Visible excerpts preserve complete stored content. Literal rich-text elements and an escaped
+  fallback prevent injected mentions/links while preserving paragraphs and line breaks.
+- [x] Added full HTML/plain-text review and sample emails through the existing Resend adapter.
+  Subjects identify the app and notification type and normalize app-name whitespace. Fixed Jinja
+  autoescaping, multiline text, readable typography and a fluid 600px table layout preserve content
+  safely on phone/desktop. Verification and password-reset formats are preserved.
+- [x] Reused the shared persisted attempt/lease/state guard for Slack, suppressing concurrent
+  duplicate tasks, expired claims and early retries, and enforcing four attempts. Covered retry
+  payload stability, lease recovery, disconnect and matching Delivered history outcomes.
+- [x] Documented complete current-release webhook new/edited/test JSON examples, optional fields,
+  identifier semantics, raw-body HMAC verification, a five-minute timestamp window, durable receiver
+  deduplication and bounded retries. Tests compare examples against actual polled payloads, execute
+  the verification snippet, and check stable delivery IDs with fresh retry signatures.
+- [x] Exercised queued new and edited snapshots for all three destinations through polling and
+  delivery tasks, retaining both revisions before sending. Covered missing metadata, long text,
+  multiline/emoji/multilingual content and malicious formatting/HTML. Existing tenant/auth/CSRF,
+  encryption and provider-error tests pass.
+- [x] Exercised all three authenticated dashboard Test buttons through the scheduler and delivery
+  tasks with controlled provider/broker boundaries, checking queued feedback and Delivered history.
+- [x] Passed all 203 tests, Ruff format/lint and strict Pyright. Inspected production Chromium
+  email screenshots at 375px/1280px and verified long-content wrapping and escaped script text.
+  Preview artifacts are local temporary files in `/private/tmp/reviewcourier-m7`.
+- [x] Archived the previous Completed list in `WORK_HISTORY.md` and documented the Resend
+  template-rollout/idempotency caveat in `docs/INTEGRATIONS.md`.
+
+- [x] Deployed from the local working tree to Railway staging and verified fingerprints for all
+  seven changed runtime files and schema `0010`. The initial six Slack/email notifications and
+  three multiline Slack rechecks each completed with one attempt. Confirmed the exact Slack
+  channel `C0C4NTP7ZK8` and email `moshenskyi.nazariy@gmail.com` before creating scoped deliveries.
+  Three clearly labelled synthetic reviews remain in staging after the final styled-card check.
+  Only the confirmed Slack/email destinations received these acceptance batches.
+- [x] Inspected Gmail test/new/edited emails and matching dashboard history. The test and edited
+  emails arrived in Inbox. Gmail put the new-review safety sample in Spam with its generic
+  similar-to-spam explanation. The staging sender is `onboarding@resend.dev`.
+
+- [x] Deployed styled Slack cards to staging deployment `a20416f5-0dba-4fa6-b3c4-aab7377a824b`.
+  Verified fingerprints for all seven runtime files, public readiness `200`, and actual Slack
+  rendering of the rating-colored border, bold app/title, stars, compact metadata and preserved
+  literal multiline content. Final test/new/edited rows are Delivered with one attempt each at
+  19:22 UTC. Temporary workers were stopped after their batches.
+  Latest edited-card message: https://reviewcouriertest.slack.com/archives/C0C4NTP7ZK8/p1794770541894579
 
 ### In progress
 
@@ -107,19 +106,22 @@ Daily digest is deferred until after the first release.
 
 ## Next actions
 
-1. Deploy the local Filtered-history wording fix with the next image. Keep web, worker and
-   poller roles on the same version. Staging already has `0010_card_delivery_outcomes`; apply it
-   to the local Compose database and any remaining deployment environments before using the
-   updated app. Rollback removes only the new presentation/fallback metadata and restores the
-   prior runtime's stored opt-in values.
-2. Complete the first full live Google Play acceptance path. The accepted Milestone 6 batch
-   used synthetic review records and does not close the separate live provider-polling check.
-3. Complete carried-forward Milestone 5 staging Slack/email/webhook acceptance and real Resend
-   password-reset email-link acceptance. Follow `docs/RAILWAY.md` for deployment and the daily
-   poller cron `0 17 * * *` UTC.
-4. Resolve release-blocking issues in the existing features. Resume Milestone 7 — Daily digest
-   after the first release.
-5. Complete planned show/hide password controls and Milestone 9 DDoS protection before public launch.
+1. Obtain phone readability feedback for the styled Slack card and email. The latest Slack
+   test/new/edited cards were sent at 19:22 UTC and verified on desktop. The user found the earlier
+   literal layout too plain, prompting the native card presentation.
+2. Complete live webhook acceptance when a controlled public HTTPS receiver becomes available.
+   Follow `docs/WEBHOOKS.md` for HMAC/timestamp verification and durable receiver deduplication.
+3. Complete outstanding live connect/verify/disconnect checks and the first full live Google Play
+   polling path. Current template acceptance uses clearly labelled synthetic reviews.
+4. Provision the documented persistent worker/poller deployment roles before ongoing staging or
+   release delivery. The Railway project currently exposes Web, Postgres and Redis only. This
+   session uses bounded, dedicated-queue Celery workers and stops each after acceptance.
+5. Commit/review the working branch before relying on GitHub auto-deploys to retain these changes.
+   The staging CLI deployment uses the tested local source. No Milestone 7 migration is needed.
+   Apply the existing `0010` migration wherever still missing. Check pending Resend attempts when
+   rolling out template changes because keys are bound to bodies for 24 hours.
+6. Complete real Resend password-reset acceptance, planned show/hide password controls and
+   Milestone 9 protection before public launch. The poller schedule remains `0 17 * * *` UTC.
 
 ## Known assumptions / unresolved decisions
 
@@ -196,6 +198,19 @@ Daily digest is deferred until after the first release.
 - Slack uses one channel-bound incoming webhook per workspace and requests only the
   `incoming-webhook` scope. Reconnecting replaces that workspace's Slack channel because the
   current schema intentionally permits one destination of each type per workspace.
+- Milestone 7 templates require no schema/configuration changes. Slack sends native cards with
+  bounded excerpts where needed. Email retains full snapshot content in both alternatives.
+  Review dates use provider-created/updated time, with observation time as fallback. Edited dates
+  use the snapshot's provider-updated time or observation time, in UTC.
+- Resend binds each idempotency key to a body for 24 hours. Check pending prior-version attempts
+  during rollout and inspect ambiguous old sends to avoid changed-body `409` errors or duplicate email.
+  App display names are live metadata; renaming an app during a retry can also change its body.
+- The user confirmed Slack channel `C0C4NTP7ZK8` and email `moshenskyi.nazariy@gmail.com` for
+  live sends. A public HTTPS webhook receiver is not available yet. Desktop receipt is verified,
+  while phone acceptance remains open. The new-review email sample reached Gmail Spam.
+- Staging has no persistent Celery worker or cron poller service. Dedicated bounded workers are
+  sufficient for this acceptance batch. Ongoing queued deliveries need the documented deployment
+  roles. This is an infrastructure follow-up, with no new service created by this session.
 - Slack incoming webhooks do not provide a message ID or caller idempotency key. Successful sends
   store `accepted`; a worker crash after Slack accepts a message but before the database commit can
   duplicate it, with the durable lease limiting the failure window.
@@ -235,13 +250,15 @@ Daily digest is deferred until after the first release.
   fallback. The recovery test demonstrates this provider idempotency limitation. Durable leases,
   serialized preparation and four persisted attempts bound concurrency and retry behavior.
 - Google's API documents no maximum review-text length. The adapter's existing 10,000-character
-  input bound and renderer's pixel-height cap govern overflow. Slack output sizing remains a
-  separate implementation finding from the earlier design review.
+  input bound and renderer's pixel-height cap govern Telegram overflow. Slack now has independent
+  bounded section/fallback excerpts; webhook JSON remains capped at 128 KiB.
 
 ## Blockers
 
-Milestone 6 acceptance is complete. Remaining release checks are live Google Play polling,
-Milestone 5 Slack/email/webhook acceptance and real password-reset email links. They require
-configured provider credentials and a controlled webhook receiver. Existing validation used
-controlled provider boundaries, PostgreSQL 17, Chromium and the production image. Hosted GitHub
-Actions and real-domain TLS issuance remain deployment checks.
+Milestone 7 code and automated/runtime checks pass. Styled Slack cards and email receipt are
+verified on staging and desktop. Live webhook acceptance is blocked on a receiver, which the user
+says is unavailable.
+Phone readability, live connect/verify/disconnect, Google Play polling and password-reset email
+links remain acceptance checks. Staging has no persistent worker/poller roles, so delivery batches
+use temporary scoped workers. Gmail classified the new-review safety sample as Spam. Hosted CI
+and real-domain TLS remain deployment checks.
