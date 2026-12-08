@@ -19,7 +19,7 @@ an equivalent full plain-text alternative through Resend. New/edited notificatio
 event snapshots; dashboard tests are clearly labelled samples. The unchanged signed webhook
 format has complete examples and tested receiver guidance in `docs/WEBHOOKS.md`.
 
-All **203 tests**, Ruff format/lint and strict Pyright pass. Production Chromium rendered test and
+All **240 tests**, Ruff format/lint and strict Pyright pass. Production Chromium rendered test and
 edited emails at 375px and 1280px; visual inspection and long-word/multilingual/malicious-content
 checks found no horizontal overflow or active scripts. Provider API contracts were verified using
 current official Slack and Resend documentation through Context7. No new dependency, migration or
@@ -37,7 +37,30 @@ Milestone 5 and forgot-password live checks carry forward below. Staging was las
 Apply the existing `0010` migration wherever still missing before deploying the current runtime.
 Daily digest stays deferred until after the first release.
 
+Separate MCP slice: direct Google Play tools are implemented as a local trusted-operator stdio
+CLI (`flask --app wsgi:app google-play-mcp --workspace UUID`). It reuses encrypted workspace
+credentials and token refresh, reads Google directly without accessing stored review/event/delivery
+data, supports bounded rating-filtered pagination with signed continuations, and requires exact
+public-reply approval on the controlling terminal. No HTTP endpoint, dependency or migration was
+added. See `docs/GOOGLE_PLAY_MCP.md` for the operator trust boundary, setup and live acceptance.
+
 ### Completed
+
+- [x] Implemented MCP-001's four direct Google Play tools, including get/reply adapter contracts,
+  developer-reply metadata, strict inputs, source coverage, partial-error results, resumable
+  pagination without discarded matches and process-local request budgets. Replies require a
+  fresh terminal challenge for the exact package/review/text; connection changes during approval
+  suppress publication, and ambiguous writes are never automatically retried.
+- [x] Added 37 fixture-backed MCP/adapter checks covering rating filters, continuation context,
+  authorization/credential isolation, full text/optional metadata, empty sources, refresh/revocation,
+  provider failures, SQL capture proving no review/event/delivery access, real pseudo-terminal
+  approval and stdio/Flask CLI client smoke tests. All 240 tests, Ruff format/lint and strict
+  Pyright (`--pythonpath .venv/bin/python`) pass.
+- [x] Verified Google's list/get/reply methods, scope, permission enum names, pagination and reply
+  constraints through its official discovery document (revision 20261117), plus MCP stdio/lifecycle/
+  tool contracts through the official specification, using the GitHub connector. Context7/npm and
+  direct Google-site requests failed DNS. Exact provider quotas/history-window guidance and live
+  Google/desktop-client acceptance remain pending. No live public reply was sent.
 
 - [x] Updated the CI/development `filelock` lock pin from 4.2.1 to 4.3.0, the fixed
   version listed for all 30 advisories in the failing PR audit. Local metadata confirms the
@@ -91,15 +114,15 @@ Daily digest stays deferred until after the first release.
 
 ### In progress
 
+- [ ] Complete the documented read-only live Google Play MCP/client smoke test and recheck exact
+  Google quota/history-window guidance when outbound documentation access works.
+
 - [ ] Complete live staging Slack, email and webhook connect/verify/test/real-review/disconnect
   acceptance.
 - [ ] Complete forgot-password acceptance using a real staging Resend email link.
 
 ### Not started
 
-- [ ] Direct Google Play MCP — four tools with optional rating filtering and no stored-review
-  dependency; planned separately in [MCP-001](docs/tickets/google-play-mcp.md) and
-  `docs/ROADMAP.md`. GitHub issue publication is pending repository/network access.
 - [ ] Show/hide password on login and registration, as planned in `docs/ROADMAP.md`.
 - [ ] Daily digest — deferred until after the first release.
 - [ ] Billing.
@@ -109,9 +132,11 @@ Daily digest stays deferred until after the first release.
 
 ## Next actions
 
-Planning follow-up: publish [MCP-001](docs/tickets/google-play-mcp.md) to GitHub when repository/
-network access is available. Before implementing that separate slice, verify current Google API
-contracts and settle the MCP transport/authentication and execution flow documented in the ticket.
+MCP follow-up: run the read-only smoke path in `docs/GOOGLE_PLAY_MCP.md` with an authorized
+local operator environment and the intended MCP client. Recheck exact quota/history-window
+Google guidance when direct documentation access is restored. The implementation uses local
+stdio with existing encrypted credentials; there is no hosted MCP endpoint. GitHub issue
+publication is still outside this local implementation session.
 
 1. Obtain phone readability feedback for the styled Slack card and email. The latest Slack
    test/new/edited cards were sent at 19:22 UTC and verified on desktop. The user found the earlier
@@ -261,6 +286,10 @@ contracts and settle the MCP transport/authentication and execution flow documen
   bounded section/fallback excerpts; webhook JSON remains capped at 128 KiB.
 
 ## Blockers
+
+MCP automated acceptance passes. Live Google/desktop-client acceptance remains unverified.
+Context7/npm and direct Google documentation DNS failed; official discovery/specification sources
+were reachable through GitHub, but exact provider quota/history-window guidance remains unchecked.
 
 Milestone 7 code and automated/runtime checks pass. Styled Slack cards and email receipt are
 verified on staging and desktop. Live webhook acceptance is blocked on a receiver, which the user

@@ -52,7 +52,7 @@ class GoogleOAuthGrant(BaseModel):
 class ProviderTimestamp(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    seconds: str
+    seconds: str = Field(pattern=r"^-?[0-9]{1,19}$")
     nanos: int = Field(default=0, ge=0, le=999_999_999)
 
 
@@ -76,10 +76,31 @@ class UserComment(BaseModel):
     device_metadata: DeviceMetadata | None = Field(default=None, alias="deviceMetadata")
 
 
+class DeveloperComment(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    text: str = Field(default="", max_length=10_000)
+    last_modified: ProviderTimestamp | None = Field(default=None, alias="lastModified")
+
+
+class ReviewReplyResult(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    reply_text: str = Field(alias="replyText", max_length=10_000)
+    last_edited: ProviderTimestamp | None = Field(default=None, alias="lastEdited")
+
+
+class ReplyResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    result: ReviewReplyResult
+
+
 class Comment(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     user_comment: UserComment | None = Field(default=None, alias="userComment")
+    developer_comment: DeveloperComment | None = Field(default=None, alias="developerComment")
 
 
 class GoogleReview(BaseModel):

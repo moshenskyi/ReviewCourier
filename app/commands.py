@@ -1,5 +1,7 @@
+import sys
 from typing import cast
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import click
 from flask import Flask
@@ -10,6 +12,17 @@ from app.reviews.cron import run_cron_poll
 
 
 def init_commands(app: Flask) -> None:
+    @app.cli.command("google-play-mcp")
+    @click.option(
+        "--workspace", required=True, type=click.UUID, help="Operator-authorized workspace."
+    )
+    def google_play_mcp(workspace: UUID) -> None:
+        """Run local Google Play MCP over stdio. Requires trusted operator credentials."""
+        from app.mcp import StdioServer
+        from app.providers.google_play.tools import GooglePlayTools
+
+        StdioServer(GooglePlayTools(app, workspace)).run(sys.stdin, sys.stdout)
+
     @app.cli.group("telegram")
     def telegram() -> None:
         """Configure the platform-owned Telegram bot."""
