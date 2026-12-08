@@ -367,3 +367,104 @@
 - Replaced misleading `Healthy` labels with `Connected` on the Apps screen and fixed the overview
   to list verified apps when its connected-app metric is nonzero; added browser-flow regression
   coverage and passed Ruff, strict Pyright and all 34 tests on Python 3.13.
+
+## Milestone 6 acceptance checkpoint — 2026-11-15
+
+
+- [x] Made Telegram cards automatic for connect confirmations, dashboard tests and individual new/
+  edited reviews, including existing destinations whose legacy card setting is false. Removed
+  the settings route/control and retained the old column/value for rollback compatibility.
+- [x] Preserved complete title/body and available metadata in escaped, bounded card DTOs built
+  from event snapshots. Edited cards show “Edited review” with the snapshot's latest provider
+  change date, falling back to the event observation date, displayed in UTC.
+- [x] Replaced fixed-height clipping with a consistent 1200px width, readable typography and
+  adaptive height capped at 2400px. Preserved multiline content, long-word wrapping, CJK,
+  right-to-left text and emoji. Browser JavaScript/service workers and outbound requests are
+  disabled. PNGs remain transient worker memory.
+- [x] Added bounded PNG structure/CRC/dimension/decompression validation. Renderer capacity,
+  Redis/browser failures, invalid images, oversized content and explicit Telegram image-format/
+  size rejection produce one plain-text fallback with an allowlisted reason. Oversized text
+  carries a visible excerpt marker within 4096 UTF-16 code units, preserving stored content.
+- [x] Persisted card/text-fallback decisions before sending. Text fallback survives task retry
+  and lease recovery, with delivered status and sanitized reasons shown in workspace history.
+  Telegram rate/access/network failures retain bounded retry/needs-attention behavior.
+- [x] Serialized Telegram task preparation and checked active state, retry availability, lease
+  expiry and persisted attempt limits. Duplicate in-flight tasks and disconnected/stale claims
+  are suppressed. Telegram tasks have 40s soft/45s hard deadlines below the minimum 60s render
+  lease. Reused the attempt guard for the existing email/webhook preparation path.
+- [x] Verified production Chromium multilingual/full-text rendering, dimensions, injection escaping,
+  overflow fallback and real Redis concurrency exclusion. PostgreSQL 17 verified reversible
+  `0010_card_delivery_outcomes`, model agreement, preserved users/destinations/delivery status/
+  legacy preferences on rollback, and competing-session duplicate suppression.
+- [x] Covered polling-to-card new/edited snapshots, one-message fallback, explicit image rejection,
+  retry persistence, duplicate suppression and worker loss after Telegram acceptance. The latter
+  confirms the remaining at-least-once duplicate window described below.
+
+- [x] All 180 tests, Ruff format/lint, strict Pyright, CSS build and Compose validation pass.
+  Built the production image and verified authenticated destination/history UI at desktop and
+  mobile widths without page overflow.
+- [x] Inspected user-supplied Telegram phone screenshots showing the updated test card received
+  as one image with an empty caption and complete sample review/metadata in the expanded image.
+- [x] User confirmed that the received review card is readable on their phone.
+- [x] Matched the live Telegram card to the Nazarii delivery-history row showing Delivered,
+  Review card and one attempt at 16:26 UTC, completing the live test-notification check.
+- [x] Fixed misleading Waiting details on terminal Filtered rows. Email verification skipped
+  after confirmation now explains that reason, and rule-filtered messages say Skipped by
+  delivery rules. Regression coverage checks both filtered shapes and the queued Waiting label.
+  All 182 tests, the focused Ruff checks and strict Pyright pass. This history wording fix is
+  local and awaits deployment.
+- [x] Prepared `/tmp/reviewcourier-m6-live-check.py` for user-run staging acceptance. It queues
+  three Telegram-only Celery deliveries to Nazarii in Dev Notes Lab using two clearly labeled
+  synthetic review records. It exercises new/edited event snapshots and oversized-content text
+  fallback. A local isolated self-check passed with real production Chromium/Redis and simulated
+  Telegram responses, including destination scoping and rejection of a different public base URL.
+- [x] Accepted live new-review, edited-review and forced-text-fallback delivery for
+  `com.dnl.underthedeck` in the Nazarii chat. User screenshots confirm both caption-free cards,
+  the edited label/date and one marked text excerpt. Staging rows are Delivered with one attempt
+  each: new `e86e9d25-6628-478f-b020-afefcb5e52a7`, edited
+  `47776057-b65a-4089-bc46-9b768d14b2d6`, fallback
+  `34ea2db4-910e-492d-a03c-d02cc8e43c0f`. The fallback records `content_too_large` and retains
+  the complete 6,526-character review and event snapshot. Staging schema is at migration `0010`.
+- [x] Re-ran the focused rendering, Telegram and email/webhook regression checks after live
+  acceptance: all 70 tests pass. The earlier full 182-test, lint/type and production-runtime
+  results remain applicable to the unchanged product code.
+
+## Milestone 7 staging template validation — 2026-11-15
+
+- User authorized live sends to Slack channel `C0C4NTP7ZK8` in Review Courier Test and
+  `moshenskyi.nazariy@gmail.com`. The user has no webhook receiver yet.
+- Deployed tested local source to Railway staging. Latest styled-card deployment is
+  `a20416f5-0dba-4fa6-b3c4-aab7377a824b`. Verified all seven changed runtime files against local
+  SHA-256 fingerprints, migration `0010_card_delivery_outcomes` and public readiness `200`.
+- Sent test/new/edited notifications through Celery to each authorized destination. The initial
+  six rows completed with one attempt each at 18:59 UTC. Inspected matching dashboard history,
+  Slack receipt and Gmail HTML receipt. Gmail placed test/edited emails in Inbox and the new-review
+  formatting-safety sample in Spam with its generic similar-to-spam explanation. Staging uses
+  `onboarding@resend.dev`. No mail-folder or sender settings were changed.
+- Actual Slack plain-text sections collapsed line breaks. Switched to literal rich-text elements,
+  added regression proof and rechecked three Slack messages at 19:10 UTC. The user then requested
+  a more user-friendly layout. Added native cards with a rating-colored left border, bold app and
+  review title, gold stars plus numeric rating and smaller context metadata. Block attachments
+  provide the accent while native text elements keep review strings inert.
+- Verified final test/new/edited card rendering in Slack at 19:22 UTC. All three rows are Delivered
+  with one attempt each. The final source passes all 203 tests, Ruff format/lint and strict Pyright.
+- Staging has Web, Postgres and Redis services with no persistent worker/poller. Used dedicated
+  queues and bounded 180-second Celery workers, stopping each after its batch. Three clearly
+  labelled synthetic review records remain in `com.dnl.underthedeck` in Dev Notes Lab. Real Google
+  Play polling, phone acceptance, live connection/disconnection and webhook acceptance remain open.
+- An initial Slack recheck tried to create another delivery for an already delivered event. The
+  database uniqueness constraint rejected it and the transaction rolled back before any send.
+  Rechecks then used fresh synthetic review events, preserving existing history.
+
+| Final presentation check | Delivery UUID |
+|---|---|
+| Slack test card | `a5d91541-f2bd-563b-9a41-6a659f0133f0` |
+| Slack new-review card | `5185fb1e-04a2-5c02-8215-d5eaccaced3f` |
+| Slack edited-review card | `67931d5b-5fab-567a-90ed-e9e5b80a1159` |
+| Email test | `906b1fd2-355a-5d85-aa5e-cd62c1b08b4e` |
+| Email new review | `0c5a9409-0e8c-5797-8f34-02b21eff4814` |
+| Email edited review | `10b87e96-5914-544b-96a2-159e4ec0b2eb` |
+
+- [Test notification](https://reviewcouriertest.slack.com/archives/C0C4NTP7ZK8/p1794770541502169)
+- [New review](https://reviewcouriertest.slack.com/archives/C0C4NTP7ZK8/p1794770541701989)
+- [Edited review](https://reviewcouriertest.slack.com/archives/C0C4NTP7ZK8/p1794770541894579)

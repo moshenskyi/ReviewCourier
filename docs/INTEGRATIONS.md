@@ -125,9 +125,18 @@ webhook URL. ReviewCourier validates the grant, encrypts the webhook URL with de
 associated data and never returns it to the browser. The exact callback is
 `{PUBLIC_BASE_URL}/dashboard/destinations/slack/callback`.
 
-Messages are JSON `text` payloads with Slack control characters escaped so untrusted review text
-cannot create mentions or links. Network/5xx/429 failures retry through the durable delivery
-lease; revoked or disabled hooks move the destination to needs-attention.
+Messages use a native Block Kit review card with a rating-colored left border, bold app name
+and review title, gold stars plus a numeric rating, and secondary date/version/language metadata.
+New/edited/test labels appear above the card. A single block attachment supplies the color accent.
+The body uses literal rich-text elements with preserved line breaks. Styling comes from fixed
+block structure, so review strings cannot create mention/link elements or inject formatting.
+The top-level text provides an escaped, readable fallback with Markdown/automatic parsing and
+link/media previews disabled. Literal sections stay within 3000 UTF-16 units, context within 2000,
+and fallback within 4000. Oversized content shows an excerpt marker and remains stored in full.
+Review content comes from the notification-event snapshot. Network/5xx/429 failures retry through
+the durable delivery lease; revoked or disabled hooks move the destination to needs-attention.
+Preparation shares the persisted four-attempt, active-state, lease-expiry, early-retry and
+concurrent-task guard with the other destination types.
 
 UX:
 
@@ -278,21 +287,27 @@ Replacement/disconnect cancels pending deliveries and invalidates the previous c
 Resend reference docs are available at https://resend.com/docs/api-reference/emails/send-email
 and https://resend.com/docs/dashboard/emails/idempotency-keys.
 
+Review/test emails send both a responsive, table-based HTML body and an equivalent explicit
+plain-text alternative. They include the full event-snapshot title/body, rating, author, app,
+UTC review/edit date and available version/language. The subject identifies app and notification
+type. HTML is autoescaped by the fixed Jinja template; multiline text is preserved and no remote
+images, scripts or review-provided links are added. Verification and password-reset emails retain
+their existing plain-text formats. No new configuration or migration is required.
+
+For new-review templates, the date is provider-created time, otherwise provider-updated time,
+otherwise the event observation time. Edited templates use provider-updated time, otherwise
+observation time. Missing authors become Anonymous reviewer; optional metadata is omitted.
+
+When deploying changed email templates, check pending prior-version attempts and keep deployment
+roles on one version. Resend binds an idempotency key to the request body. An ambiguous old send
+already accepted by Resend can reject changed template content with `409`. Inspect any such failed
+history row before queuing a new delivery to avoid duplicates. Ordinary retries on the same version
+retain their delivery key and equivalent bodies.
+
 ## Generic Webhook
 
-Request shape:
-
-```json
-{
-  "event": "review.created",
-  "id": "evt_...",
-  "created_at": "2026-09-07T08:00:00Z",
-  "data": {
-    "app": {},
-    "review": {}
-  }
-}
-```
+The current-release payload, complete new/edited/test examples and tested receiver verification
+code are documented in [Webhook receiver guide](WEBHOOKS.md). Review-event IDs are UUIDs.
 
 Signing:
 

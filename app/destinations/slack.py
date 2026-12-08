@@ -1,10 +1,9 @@
-import html
 from typing import cast
 
 import httpx
 from flask import Flask
 
-from app.destinations.domain import DeliveryResult
+from app.destinations.domain import DeliveryResult, SlackMessage
 from app.destinations.errors import (
     DestinationNeedsAttentionError,
     DestinationRateLimitedError,
@@ -13,21 +12,28 @@ from app.destinations.errors import (
 )
 
 _EXTENSION_KEY = "reviewcourier.slack_client"
-_MAX_TEXT_LENGTH = 4000
 
 
 class SlackClient:
     def __init__(self, http: httpx.Client | None = None) -> None:
         self._http = http
 
-    def send_message(self, webhook_url: str, text: str) -> DeliveryResult:
-        safe_text = html.escape(text, quote=False)[:_MAX_TEXT_LENGTH]
+    def send(self, message: SlackMessage) -> DeliveryResult:
+        payload = {
+            "text": message.text,
+            "blocks": message.blocks,
+            "attachments": message.attachments,
+            "mrkdwn": False,
+            "parse": "none",
+            "unfurl_links": False,
+            "unfurl_media": False,
+        }
         try:
             if self._http is None:
                 with httpx.Client(timeout=httpx.Timeout(10.0, connect=3.0)) as client:
-                    response = client.post(webhook_url, json={"text": safe_text})
+                    response = client.post(message.webhook_url, json=payload)
             else:
-                response = self._http.post(webhook_url, json={"text": safe_text})
+                response = self._http.post(message.webhook_url, json=payload)
         except httpx.TransportError as error:
             raise TransientDestinationError(
                 "Slack is temporarily unavailable.", code="slack_unavailable"

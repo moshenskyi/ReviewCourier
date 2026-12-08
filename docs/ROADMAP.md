@@ -1,7 +1,8 @@
 # Roadmap
 
-The first release prioritizes validation and release readiness for the existing individual-review
-delivery path. Daily digest is scheduled after the first release.
+The first release includes Slack and email notification templates and a documented webhook payload,
+alongside validation and release readiness for the individual-review delivery path. Daily digest is
+scheduled after the first release.
 
 ## Milestone 0 — Bootstrap
 
@@ -147,6 +148,56 @@ Play polling remains a separate release check.
 - Complete live Telegram test, new-review, edited-review and forced-text-fallback acceptance,
   checking actual phone readability and matching delivery-history outcomes.
 
+## Milestone 7 — Destination templates
+
+Added to the first-release scope on 2026-11-15. This slice follows accepted Telegram Milestone 6,
+followed by final live Slack, email and webhook acceptance.
+
+Implemented and deployed to staging on 2026-11-15. All 203 automated tests, Ruff and strict
+Pyright pass. Production Chromium email previews pass at phone/desktop widths. Actual Slack cards
+and Gmail test/new/edited receipts were inspected with matching Delivered history rows. The user
+requested a more visual Slack presentation after the initial text layout, leading to native cards
+with a rating-colored border and clearer content hierarchy. Phone confirmation, live webhook
+acceptance and the remaining connection/polling checks are tracked in `PROGRESS.md`. The webhook
+receiver is not available yet. No new migration or configuration is required.
+
+### Slack
+
+- Add a consistent structured message using Slack blocks, with readable plain-text fallback.
+- Show app name, rating, author, review date, title/body and available version/language metadata.
+  Label edited reviews and test notifications clearly, using the stored event snapshot for reviews.
+- Bound output to provider limits, visibly mark excerpts and escape untrusted review content so
+  it cannot create mentions or injected links. Retain complete review content in storage.
+
+### Email
+
+- Add a responsive HTML review email with an equivalent plain-text alternative through the
+  existing Resend adapter. Use the existing product styling and a subject identifying the app
+  and new-review, edited-review or test notification.
+- Include the same review content and available metadata as Slack, with escaped HTML, readable
+  multiline text and clear edited-review dates. Keep the content usable on mobile and desktop.
+
+### Webhook
+
+- Document the existing signed JSON payload as the current-release webhook format, including
+  complete examples for `review.created`, `review.updated` and `test.notification`.
+- Document optional review fields, event and delivery identifiers, signature verification,
+  timestamp checks and receiver deduplication. Verify examples against actual emitted payloads.
+
+### Implementation and acceptance
+
+1. Extend the existing destination message preparation and provider adapters. Reuse normalized
+   event snapshots, background delivery, encryption, workspace isolation, leases and bounded
+   retries. Keep provider presentation in destination code.
+2. Implement Slack templates and focused tests, then HTML/plain-text email templates and tests,
+   then webhook examples and contract checks.
+3. Exercise dashboard tests and polled new/edited reviews, including missing metadata, long text,
+   multiline content, emoji, multilingual text and malicious formatting/HTML. Verify output limits,
+   retry behavior, disconnect handling and matching delivery-history outcomes.
+4. Complete staging connect/verify/test/review/disconnect acceptance for all three destinations.
+   Inspect Slack and email on mobile and desktop. Use a controlled webhook receiver to verify
+   signed bodies and stable delivery identifiers across retries.
+
 ## Milestone 8 — Billing
 
 - checkout;
@@ -189,7 +240,7 @@ Complete before public launch.
 
 ## Post-MVP
 
-### Milestone 7 — Daily digest
+### Daily digest
 
 Deferred until after the first release.
 
@@ -202,7 +253,6 @@ Deferred until after the first release.
 
 - App Store Connect reviews.
 - Microsoft Teams.
-- richer Slack blocks.
 - themes/custom branding.
 - multiple members.
 

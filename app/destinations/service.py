@@ -44,6 +44,7 @@ from app.destinations.schemas import (
     TelegramUpdate,
     WebhookDestinationConfig,
 )
+from app.destinations.templates import build_review_email, build_slack_message
 from app.destinations.webhook import validate_webhook_url
 from app.rendering.domain import CardFallbackReason, ReviewCardData
 from app.reviews.models import NotificationEvent
@@ -577,17 +578,16 @@ def prepare_claimed_slack_delivery(
     *,
     now: datetime,
 ) -> SlackMessage | None:
-    delivery = DeliveryRepository(session).get_claimed(delivery_id, lease_token)
+    delivery = _get_delivery_for_attempt(session, delivery_id, lease_token, now)
     if delivery is None:
-        session.rollback()
         return None
     config = decrypt_slack_config(delivery.destination, cipher)
-    text = _test_message() if delivery.event is None else _review_message(delivery.event)
+    message = build_slack_message(config.webhook_url, delivery.event)
     delivery.status = DeliveryStatus.SENDING.value
     delivery.attempt_count += 1
     delivery.last_attempt_at = now
     session.commit()
-    return SlackMessage(webhook_url=config.webhook_url, text=text)
+    return message
 
 
 def prepare_claimed_external_delivery(
@@ -607,8 +607,6 @@ def prepare_claimed_external_delivery(
     try:
         if destination.type == DestinationType.EMAIL.value:
             email_config = EmailDestinationConfig.model_validate(value)
-            text = _test_message() if delivery.event is None else _review_message(delivery.event)
-            subject = "ReviewCourier app review"
             if delivery.email_verification_id is not None:
                 challenge = session.get(DestinationEmailChallenge, delivery.email_verification_id)
                 if (
@@ -630,14 +628,18 @@ def prepare_claimed_external_delivery(
                     "Enter it on the Destinations screen in your ReviewCourier dashboard. "
                     "The code expires 30 minutes after it was requested."
                 )
+                message = EmailMessage(
+                    email=email_config.email,
+                    subject=subject,
+                    text=text,
+                    idempotency_key=f"delivery-{delivery.id}",
+                )
             elif destination.status == DestinationStatus.PENDING_VERIFICATION.value:
                 raise PermanentDestinationError("Verify the destination email before delivery.")
-            message = EmailMessage(
-                email=email_config.email,
-                subject=subject,
-                text=text,
-                idempotency_key=f"delivery-{delivery.id}",
-            )
+            else:
+                message = build_review_email(
+                    email_config.email, f"delivery-{delivery.id}", delivery.event
+                )
         elif destination.type == DestinationType.WEBHOOK.value:
             webhook_config = WebhookDestinationConfig.model_validate(value)
             event = delivery.event
