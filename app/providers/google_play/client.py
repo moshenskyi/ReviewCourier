@@ -13,7 +13,12 @@ from app.providers.errors import (
     ProviderRateLimitedError,
     TransientProviderError,
 )
-from app.providers.google_play.schemas import OAuthCredential, ReviewsListResponse
+from app.providers.google_play.schemas import (
+    GoogleReview,
+    OAuthCredential,
+    ReplyResponse,
+    ReviewsListResponse,
+)
 
 _REVIEWS_CLIENT_KEY = "reviewcourier.google_play_reviews_client"
 _TOKEN_CLIENT_KEY = "reviewcourier.google_oauth_token_client"
@@ -39,17 +44,63 @@ class GooglePlayReviewsClient:
         headers = {"Authorization": f"Bearer {access_token}"}
         encoded_package = quote(package_name, safe=".")
         path = f"/androidpublisher/v3/applications/{encoded_package}/reviews"
-        if self._client is not None:
-            response = self._client.get(path, params=params, headers=headers)
-            return self._parse_response(response)
+        response = self._request("GET", path, headers=headers, params=params)
+        return self._parse_response(response)
+
+    def get_review(self, access_token: str, package_name: str, review_id: str) -> GoogleReview:
+        response = self._request(
+            "GET",
+            self._review_path(package_name, review_id),
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
         try:
+            return GoogleReview.model_validate(self._response_payload(response))
+        except ValidationError as error:
+            raise PermanentProviderError("Google Play returned an invalid response.") from error
+
+    def reply_to_review(
+        self, access_token: str, package_name: str, review_id: str, reply_text: str
+    ) -> ReplyResponse:
+        try:
+            response = self._request(
+                "POST",
+                self._review_path(package_name, review_id) + ":reply",
+                headers={"Authorization": f"Bearer {access_token}"},
+                json={"replyText": reply_text},
+            )
+            return ReplyResponse.model_validate(self._response_payload(response))
+        except (TransientProviderError, PermanentProviderError, ValidationError) as error:
+            # A failed response does not prove that a write was rejected.
+            raise PermanentProviderError(
+                "Reply outcome is unknown. Read the review before considering another write.",
+                code="reply_outcome_unknown",
+            ) from error
+
+    @staticmethod
+    def _review_path(package_name: str, review_id: str) -> str:
+        return (
+            f"/androidpublisher/v3/applications/{quote(package_name, safe='.')}/reviews/"
+            f"{quote(review_id, safe='')}"
+        )
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        headers: dict[str, str],
+        params: dict[str, str | int] | None = None,
+        json: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        try:
+            if self._client is not None:
+                return self._client.request(method, path, headers=headers, params=params, json=json)
             with httpx.Client(
                 base_url="https://androidpublisher.googleapis.com",
                 timeout=httpx.Timeout(15.0, connect=3.0),
             ) as client:
-                response = client.get(path, params=params, headers=headers)
-                return self._parse_response(response)
-        except (httpx.TimeoutException, httpx.NetworkError) as error:
+                return client.request(method, path, headers=headers, params=params, json=json)
+        except httpx.HTTPError as error:
             raise TransientProviderError("Google Play is temporarily unreachable.") from error
 
     def verify_package_access(self, access_token: str, package_name: str) -> None:
@@ -57,6 +108,15 @@ class GooglePlayReviewsClient:
 
     @staticmethod
     def _parse_response(response: httpx.Response) -> ReviewsListResponse:
+        try:
+            return ReviewsListResponse.model_validate(
+                GooglePlayReviewsClient._response_payload(response)
+            )
+        except ValidationError as error:
+            raise PermanentProviderError("Google Play returned an invalid response.") from error
+
+    @staticmethod
+    def _response_payload(response: httpx.Response) -> Mapping[str, Any]:
         if response.status_code == 401:
             raise ConnectionNeedsAttentionError(
                 "Reconnect Google Play to continue.", code="oauth_invalid"
@@ -80,7 +140,7 @@ class GooglePlayReviewsClient:
             raise PermanentProviderError("Google Play rejected the request.")
         try:
             payload = cast(Mapping[str, Any], response.json())
-            return ReviewsListResponse.model_validate(payload)
+            return payload
         except (ValueError, ValidationError) as error:
             raise PermanentProviderError("Google Play returned an invalid response.") from error
 

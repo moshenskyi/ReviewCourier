@@ -240,6 +240,28 @@ Complete before public launch.
 
 ## Post-MVP
 
+### Google Play MCP
+
+Implemented on 2026-12-08 as a local trusted-operator stdio slice; the current release milestone
+remains unchanged. Live Google/client acceptance and exact quota/history guidance verification
+remain pending. Setup and execution decision: [Google Play MCP](GOOGLE_PLAY_MCP.md).
+Implementation ticket: [MCP-001 — Direct Google Play review tools](tickets/google-play-mcp.md).
+
+- Fetch review content directly from Google Play API without relying on or populating our
+  stored review archive. Authentication and credential storage are a separate concern.
+- Expose `list_reviews`, `get_review`, `reply_to_review` and `check_app_access`, using an
+  explicit package name and authorized Google connection.
+- Support optional `ratings` on `list_reviews`: omit for all ratings, `[1]` for one star,
+  or `[1, 2, 3]` for multiple ratings. Validate integers 1–5 and filter retrieved pages.
+- Bound pagination, report scanned coverage and return continuation information for partial
+  results. Do not imply access to every historical review.
+- Let the MCP client perform translation, thematic grouping and reply drafting. Require
+  explicit approval of the exact target/text before publishing or updating a reply.
+- Verify current Google API contracts and permissions, and document MCP transport/authentication
+  and execution flow before implementation. Preserve existing security and architecture rules.
+- Exclude stored history, delivery tools, automatic replies, server-side AI and broader Play
+  Console management. The broader V2 reply workflow remains separate.
+
 ### Daily digest
 
 Deferred until after the first release.
